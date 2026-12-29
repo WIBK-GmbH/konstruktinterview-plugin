@@ -287,12 +287,13 @@ einer in der Spalte `Äußerung`.
 Im Ergebnisdokument liest das Skript neben dem Folientext auch, was auf der Folie
 nicht zu sehen ist: Vortragsnotizen, Kommentare samt Autor, Alternativtexte,
 Objektnamen, Links, Diagrammdaten mit eingebetteter Arbeitsmappe, SmartArt,
-Folienmaster, Layouts und Dokumenteigenschaften. Über die Vortragsnotizen läuft
+Folienmaster, Layouts und Dokumenteigenschaften. In eingebetteten Word-Dateien
+liest es auch Text, den die Änderungsverfolgung als gelöscht führt. Über die Vortragsnotizen läuft
 zusätzlich die Kandidatenliste. Die Fundstelle nennt Folie und Bereich, etwa
 „Folie 3 (Notizen)“, oder den Dateiteil, etwa `ppt/commentAuthors.xml`.
 
-**[A]** Text in Bildern und Bildschirmfotos liest das Skript nicht. Prüfe ihn
-selbst.
+**[A]** Text in Bildern, Bildschirmfotos und eingebetteten Dateien der alten
+Formate `.doc`, `.xls` und `.ppt` liest das Skript nicht. Prüfe ihn selbst.
 
 Die Denylist entsteht **in Schritt 1**, zusammen mit dem Pseudonymschlüssel, und
 wird beiden Skripten als `--denylist` übergeben. Ohne sie entfällt der

@@ -589,6 +589,8 @@ TEXTATTRIBUTE = {
     "tooltip": "Linkhinweis", "display": "Linktext",
     "prompt": "Eingabehinweis", "promptTitle": "Eingabehinweis",
     "error": "Eingabehinweis", "errorTitle": "Eingabehinweis",
+    "author": "Autor", "userName": "Autor", "string": "WordArt",
+    "url": "Speicherpfad",
 }
 # Formatcodes in Kopf- und Fußzeilen von Excel, etwa &C, &B, &12 oder
 # &"Arial,Fett". „&&“ steht für das Zeichen „&“ und beginnt keinen Code.
@@ -607,6 +609,13 @@ RE_ATTRIBUT = re.compile(r"""([\w:]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
 def _lokaler_name(element) -> str:
     return str(element.tag).rsplit("}", 1)[-1]
+
+
+def _textattribute(paare) -> list[tuple[str, str]]:
+    """Filtert ``TEXTATTRIBUTE`` aus Paaren von Name und Wert, mit jedem Präfix."""
+    benannt = [(re.split(r"[}:]", name)[-1], wert) for name, wert in paare]
+    return [(TEXTATTRIBUTE[name], wert) for name, wert in benannt
+            if name in TEXTATTRIBUTE and wert.strip()]
 
 
 def _steuerzeichen_lesen(text: str) -> str:
@@ -631,18 +640,39 @@ def _mischtext(element) -> str:
     return "".join(teile)
 
 
+def _absatztext(element, ohne: tuple[str, ...]) -> str:
+    """Setzt die Textläufe eines Absatzes zusammen, ohne die Elemente in ``ohne``."""
+    name = _lokaler_name(element)
+    if name in ohne:
+        return ""
+    if name in ("t", "delText"):
+        return element.text or ""
+    if name in ("br", "cr", "tab"):
+        return "\n"
+    text = "".join(_absatztext(kind, ohne) for kind in element)
+    # Ein Textfeld im Absatz enthält eigene Absätze.
+    return f"\n{text}\n" if name == "p" else text
+
+
 def _xml_texte(element):
     """Liefert je Textelement ``(Elementname, Text)``.
 
     Office verteilt einen Absatz auf mehrere Textläufe. Ein Name, der mitten im
     Wort die Formatierung wechselt, ist nur im zusammengesetzten Absatz lesbar.
+    Verfolgt Word Änderungen, liefert die Funktion den Absatz im neuen und im
+    ursprünglichen Stand, denn gelöschter Text bleibt in der Datei.
     """
     name = _lokaler_name(element)
     if name in ("p", "si", "is", "text"):
-        teile = ["\n" if _lokaler_name(e) == "br" else e.text or ""
-                 for e in element.iter() if _lokaler_name(e) in ("t", "br")]
-        if "".join(teile).strip():
-            yield name, "".join(teile)
+        staende = [_absatztext(element, ohne).strip("\n")
+                   for ohne in (("del", "moveFrom"), ("ins", "moveTo"))]
+        # Feldfunktionen tragen Ziele, etwa HYPERLINK "mailto:…".
+        staende.append("".join(
+            e.text or "" for e in element.iter()
+            if _lokaler_name(e) in ("instrText", "delInstrText")))
+        staende = [s for s in dict.fromkeys(staende) if s.strip()]
+        if staende:
+            yield from ((name, stand) for stand in staende)
             return
     if name == "textbox":
         # VML mischt Text und Formatierung wie HTML.
@@ -666,28 +696,29 @@ def texte_des_pakets(quelle) -> list[tuple[str, str, str]]:
     Kommentare, Alternativtexte, Kopfzeilen, Diagrammdaten und
     Dokumenteigenschaften stehen in eigenen Teilen und gehen mit der Datei an
     den Auftraggeber. ``Art`` ist bei Fließtext leer. Eingebettete
-    Office-Dateien liest die Funktion mit; Bilder und Binärdaten nicht.
+    Office-Dateien liest die Funktion mit, auch Vorlagen und einzelne Folien
+    (``.sldx``); Bilder und Binärformate wie ``.doc`` und ``.xls`` nicht.
     """
     ergebnis: list[tuple[str, str, str]] = []
     with zipfile.ZipFile(quelle) as archiv:
         for teil in archiv.namelist():
             endung = os.path.splitext(teil)[1].lower()
-            if endung in (".xlsx", ".xlsm", ".pptx", ".docx"):
+            inhalt = archiv.read(teil)
+            if inhalt.startswith(b"PK\x03\x04"):
                 ergebnis += [(teil, art, text) for _, art, text
-                             in texte_des_pakets(io.BytesIO(archiv.read(teil)))]
+                             in texte_des_pakets(io.BytesIO(inhalt))]
                 continue
             if endung not in (".xml", ".rels", ".vml", ".psmdcp"):
                 continue
-            inhalt = archiv.read(teil)
             try:
                 wurzel = ElementTree.fromstring(inhalt)
             except ElementTree.ParseError:
                 # VML ist nicht immer wohlgeformt.
                 markup = inhalt.decode("utf-8", "replace")
                 ergebnis.append((teil, "", _text_ohne_tags(markup)))
-                ergebnis += [(teil, TEXTATTRIBUTE[a], html.unescape(w1 or w2))
-                             for a, w1, w2 in RE_ATTRIBUT.findall(markup)
-                             if a in TEXTATTRIBUTE and (w1 or w2).strip()]
+                ergebnis += [(teil, art, html.unescape(wert)) for art, wert
+                             in _textattribute((a, w1 or w2) for a, w1, w2
+                                               in RE_ATTRIBUT.findall(markup))]
                 continue
             if endung == ".rels":
                 herkunft = teil.replace("_rels/", "")[:-len(".rels")]
@@ -703,9 +734,8 @@ def texte_des_pakets(quelle) -> list[tuple[str, str, str]]:
                 elif not (name == "v" and teil.startswith("xl/worksheets/")):
                     ergebnis.append((teil, "", text))
             for element in wurzel.iter():
-                ergebnis += [(teil, TEXTATTRIBUTE[a], wert)
-                             for a, wert in element.attrib.items()
-                             if a in TEXTATTRIBUTE and wert.strip()]
+                ergebnis += [(teil, art, wert) for art, wert
+                             in _textattribute(element.attrib.items())]
     return [(teil, art, _steuerzeichen_lesen(text)) for teil, art, text in ergebnis]
 
 
