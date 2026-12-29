@@ -354,6 +354,9 @@ RE_PERSONENANGABE = re.compile(
     r"|Prozent|von\b|Personen)))")
 RE_PERSONENBEREICH = re.compile(
     r"\b(?:P|(?:Interviews?|Personen) )0*(\d{1,3}) ?(?:bis|[–—-]) ?P?0*(\d{1,3})\b")
+# „(3 von 6)“ hinter einem Zitat
+RE_NENNUNG_IN_KLAMMERN = re.compile(
+    r"[(\[] ?\d+ von \d+(?: (?:Personen|Befragten|Interviews))? ?[)\]]")
 # Wörter, die neben einem Gruppennamen nur die Herkunft eines Zitats angeben:
 # „aus der Fertigung“, „Stimme aus der Fertigung“, „so die Fertigung“
 HERKUNFTSWORT = frozenset(
@@ -2460,7 +2463,7 @@ def _herkunft(text: str, muster, n: int) -> tuple[list[str], bool]:
     „aus der Fertigung“ und „Fertigung, P01“ geben nur die Herkunft an, „Die
     Fertigung trägt den Umzug“ sagt mehr.
     """
-    rest = K.normtext(text)
+    rest = RE_NENNUNG_IN_KLAMMERN.sub(" ", K.normtext(text))
     personen = _personenangaben(rest, n)
     for person in personen:
         rest = rest.replace(person, " ")
@@ -2549,7 +2552,9 @@ def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
     def ohne_kategorien(text):
         for _, anfang, ende in _genannte_kategorien(text, kontext["namen"]):
             text = text[:anfang] + " " * (ende - anfang) + text[ende:]
-        return re.sub(r"(?m)^([\W_]*)\d+(?:\.\d+)*\.?(?=\s)", r"\1", text)
+        # Gleich viele Leerzeichen halten die Grenzen der Zitate an ihrem Platz.
+        return re.sub(r"(?m)^([\s>|#*_•+–-]*)(\d+(?:\.\d+)*[.)]?)(?=\s)",
+                      lambda t: t[1] + " " * len(t[2]), text)
 
     seiten = {stelle.seite for stelle in stellen
               if stelle.seite and spannen(stelle.absatz)}
