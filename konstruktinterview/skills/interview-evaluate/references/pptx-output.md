@@ -170,6 +170,9 @@ Trennertitel macht die Gliederung unsichtbar, die er markieren soll.
 → X von N Personen (a +, b -, c o, d >)
 ```
 
+Beide Zeilen stehen im selben Textfeld, die Zählzeile unter ihrer Nummer. Nur so
+kann das Zähl-Gate die Zahl der richtigen Unterkategorie zuordnen.
+
 **T2 rechte Spalte** nennt im Abschnitt „Methodisches Vorgehen“ genau vier Dinge:
 die qualitative Inhaltsanalyse mit Quellenangabe; die Vollcodierung („jede
 relevante Äußerung wurde erfasst und mit einer Bewertung versehen“); das
@@ -351,7 +354,8 @@ Zusammensetzen aus mehreren Einheiten oder mehreren Personen ist verboten. Ein
 Binnenzitat in denselben Anführungszeichen wie das Zitat selbst zerstört genau
 diese Prüfbarkeit; deshalb steht es in `‚…‘`.
 
-**Kürzen.** Auslassungen innerhalb einer Einheit sind mit `…` zu markieren. Die
+**Kürzen.** Auslassungen innerhalb einer Einheit sind mit `…` zu markieren, auch
+am Anfang und am Ende eines Ausschnitts. Die
 gekürzte Fassung lebt **nur im Ergebnisdokument**; die Arbeitsmappe behält die
 vollständige Äußerung und enthält selbst nie Auslassungszeichen. Eine Kürzung
 fließt deshalb **nicht** zurück.

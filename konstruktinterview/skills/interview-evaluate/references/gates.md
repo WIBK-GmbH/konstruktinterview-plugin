@@ -77,8 +77,14 @@ ungeprüft.
 
 | Art | Beispiel | Konsequenz |
 |---|---|---|
-| Kürzung | eine mit `…` markierte Auslassung, eine getilgte Wiederholung | bleibt im Ergebnisdokument, **kein Rückfluss**; die Arbeitsmappe behält die vollständige Äußerung |
+| Kürzung | eine mit `…` markierte Auslassung am Anfang, in der Mitte oder am Ende, eine getilgte Wiederholung | bleibt im Ergebnisdokument, **kein Rückfluss**; die Arbeitsmappe behält die vollständige Äußerung |
 | Wortlautredaktion | eckige Klammer, Übersetzung, Anonymisierung | **fließt in die Arbeitsmappe zurück**, bevor der Stand geschlossen wird |
+
+Ein kurzer Ausschnitt aus einer langen Äußerung braucht `…` an jeder Stelle, an
+der Text fehlt, auch am Anfang und am Ende. Dann sucht das Gate den Ausschnitt
+wortgleich in den Codiereinheiten, unabhängig vom Ähnlichkeitswert. Ohne `…`
+entscheidet der Ähnlichkeitswert, und ein kurzer Ausschnitt endet als
+`NOT_FOUND`.
 
 **Zusätzliche harte Prüfungen:**
 
@@ -145,6 +151,14 @@ gegengeprüft. Keine Zahl wird getippt.**
 | Bezugsgröße | einheitliche Schreibweise `X von N Personen` im ganzen Dokument, nicht „9 Personen“ neben „9 von 14“ neben „(11 von 14 Personen)“ |
 | Zähleinheit | jede Zahl deklariert, ob sie Personen oder Äußerungen zählt; Äußerungszahlen nur an den zwei zugelassenen Stellen |
 | Prozent | keine Prozentangaben außer solchen, die die Befragten selbst genannt haben |
+
+**Zuordnung der Zählzeile.** Das Gate vergleicht eine Zählzeile nur mit der
+Unterkategorie, zu der sie gehört. Es gilt die Nummer davor in derselben Zeile,
+sonst die nächste Zeile darüber, die mit einer Nummer beginnt, im selben
+Textfeld, derselben Tabellenreihe oder demselben Abschnitt. Vertauschte
+Zählzeilen auf einer Karte sind deshalb ein Fehler. Steht die Nummer nicht dort
+und nennt die Folie mehrere Unterkategorien, meldet das Gate eine Warnung: Die
+Zahl passt zu einer der Kategorien, die Zuordnung ist nicht geprüft.
 
 **Zwei deklarierte Ausnahmen von der einheitlichen Bezugsgröße.** Sie sind
 legitim und werden als Warnung geführt, nicht als Fehler:

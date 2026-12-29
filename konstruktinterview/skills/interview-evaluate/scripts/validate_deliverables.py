@@ -45,9 +45,11 @@ DIE BEIDEN MODI
 
 GATES
   zaehl       Zählzeilen „X von N Personen (a +, b -, c o, d >)“ gegen die
-              distinkten Personen je Kategorie und Bewertung; Prüfregel
+              distinkten Personen je Kategorie und Bewertung; es gilt die
+              Unterkategorie, deren Nummer vor der Zählzeile steht; Prüfregel
               max(a, b, c, d) <= X <= N; Unterthemen <= Personenzahl ihrer
-              Kategorie; dokumentweit identische Gesamtzahl der Äußerungen;
+              Kategorie; Gesamtzahl der Äußerungen dokumentweit gleich der
+              Zeilenzahl im Sheet Aussagen;
               keine Prozentangaben der Auswertung
   zitat       jedes Zitat gegen den *-Pool der Arbeitsmappe, Status
               VERIFIED / SMOOTHING_OK / DRIFT / NOT_FOUND, dazu Herkunft aus
@@ -64,7 +66,8 @@ GATES
 ZITATSTATUS
   VERIFIED      zeichengleich in einer *-markierten Zeile gefunden
   SMOOTHING_OK  Abweichung ohne Substitution. Zwei Fälle mit verschiedener
-                Folge: eine mit … markierte Kürzung oder eine reine Tilgung
+                Folge: eine mit … markierte Kürzung (auch am Anfang oder
+                Ende) oder eine reine Tilgung
                 bleibt im Ergebnisdokument, die Arbeitsmappe behält die
                 vollständige Äußerung; eine Wortlautredaktion (eckige Klammer,
                 Übersetzung, Anonymisierung) fließt in die Mappe zurück
@@ -155,6 +158,10 @@ RE_ZAEHLZEILE = re.compile(
     r"\s*(\d+)\s*o\s*,\s*(\d+)\s*>\s*\)")
 RE_VON = re.compile(r"(\d+)\s+von\s+(\d+)")
 RE_KATNUMMER = re.compile(r"\b\d+\.\d{1,2}\b")
+# Zeile, die mit der Nummer einer Unterkategorie beginnt, auch hinter
+# Aufzählungszeichen, Tabellenstrich oder Überschriftenmarke.
+RE_KATZEILE = re.compile(r"^[\W_]*(?:(?:Unter)?kategorie\s+)?(\d+\.\d{1,2})\b(?!\.\d)",
+                         re.IGNORECASE)
 RE_ZITAT_GUILLEMET = re.compile(r"»([^»«]+)«|‹([^‹›]+)›")
 # Ein gerades Zeichen direkt hinter einem Wort oder Satzzeichen schließt ein
 # Zitat oder steht für Zoll, wenn ein Leer- oder Satzzeichen folgt. Es eröffnet
@@ -287,11 +294,12 @@ class Stelle:
     """Ein Absatz eines Artefakts samt Form- und Seitenkontext.
 
     ``titel`` ist die erste Zeile des Folientitels beziehungsweise die letzte
-    vorangehende Überschrift.
+    vorangehende Überschrift. ``davor`` enthält die Zeilen, die in derselben
+    Form, Tabellenreihe oder demselben Abschnitt vor dem Absatz stehen.
     """
 
     def __init__(self, artefakt, seite, ort, absatz, form_text, seite_text,
-                 letzter_der_form=False, titel=""):
+                 letzter_der_form=False, titel="", davor=()):
         self.artefakt = artefakt
         self.seite = seite
         self.ort = ort
@@ -300,10 +308,15 @@ class Stelle:
         self.seite_text = seite_text
         self.letzter_der_form = letzter_der_form
         self.titel = titel
+        self.davor = list(davor)
 
 
 def _formtexte_aus_shape(shape, sammler):
-    """Sammelt Absatzlisten je Form, rekursiv über Gruppen und Tabellen."""
+    """Sammelt je Form ein Paar aus Vorspann und Absatzliste.
+
+    Läuft rekursiv über Gruppen und Tabellen. Der Vorspann einer Tabellenzelle
+    sind die Zeilen der Zellen links von ihr, sonst ist er leer.
+    """
     try:
         from pptx.enum.shapes import MSO_SHAPE_TYPE
         ist_gruppe = shape.shape_type == MSO_SHAPE_TYPE.GROUP
@@ -315,22 +328,24 @@ def _formtexte_aus_shape(shape, sammler):
         return
     if getattr(shape, "has_table", False):
         for reihe in shape.table.rows:
+            vorspann: list[str] = []
             for zelle in reihe.cells:
                 absaetze = [p.text for p in zelle.text_frame.paragraphs]
                 if any(a.strip() for a in absaetze):
-                    sammler.append(absaetze)
+                    sammler.append((list(vorspann), absaetze))
+                    vorspann += "\n".join(absaetze).splitlines()
         return
     if getattr(shape, "has_text_frame", False):
         absaetze = [p.text for p in shape.text_frame.paragraphs]
         if any(a.strip() for a in absaetze):
-            sammler.append(absaetze)
+            sammler.append(([], absaetze))
 
 
 def _erste_zeile(shape) -> str:
     """Erste nicht leere Textzeile einer Form."""
-    formen: list[list[str]] = []
+    formen: list[tuple[list[str], list[str]]] = []
     _formtexte_aus_shape(shape, formen)
-    for absaetze in formen:
+    for _, absaetze in formen:
         for zeile in "\n".join(absaetze).splitlines():
             if zeile.strip():
                 return zeile.strip()
@@ -372,21 +387,22 @@ def stellen_aus_pptx(pfad: str, artefakt: str = "Deck") -> list[Stelle]:
     praesentation = Presentation(pfad)
     stellen: list[Stelle] = []
     for nummer, folie in enumerate(praesentation.slides, start=1):
-        formen: list[list[str]] = []
+        formen: list[tuple[list[str], list[str]]] = []
         for shape in folie.shapes:
             _formtexte_aus_shape(shape, formen)
-        seite_text = "\n".join("\n".join(f) for f in formen)
+        seite_text = "\n".join("\n".join(f) for _, f in formen)
         titel = _folientitel(folie)
-        for absaetze in formen:
+        for vorspann, absaetze in formen:
             form_text = "\n".join(absaetze)
             echte = [i for i, a in enumerate(absaetze) if a.strip()]
             letzter = echte[-1] if echte else None
             for index, absatz in enumerate(absaetze):
                 if not absatz.strip():
                     continue
+                davor = vorspann + "\n".join(absaetze[:index]).splitlines()
                 stellen.append(Stelle(artefakt, nummer, f"Folie {nummer}",
                                       absatz, form_text, seite_text,
-                                      index == letzter, titel))
+                                      index == letzter, titel, davor))
     return stellen
 
 
@@ -404,14 +420,18 @@ def stellen_aus_markdown(pfad: str, artefakt: str = "Bericht") -> list[Stelle]:
         text = datei.read()
     stellen = []
     ueberschrift = ""
+    abschnitt: list[str] = []
     for nummer, zeile in enumerate(text.splitlines(), start=1):
         if not zeile.strip():
             continue
         if re.match(r"^#{1,6}\s", zeile):
             ueberschrift = zeile.strip()
+            abschnitt = []
         form_text = f"{ueberschrift}\n{zeile}" if ueberschrift else zeile
         stellen.append(Stelle(artefakt, 0, f"Zeile {nummer}", zeile,
-                              form_text, text, False, ueberschrift))
+                              form_text, text, False, ueberschrift,
+                              abschnitt))
+        abschnitt.append(zeile)
     return stellen
 
 
@@ -580,6 +600,33 @@ def _kategorien_im_umfeld(stelle: Stelle, bekannte) -> list[str]:
     return []
 
 
+def _kategorien_der_zaehlzeile(stelle: Stelle, beginn: int,
+                               bekannte) -> tuple[list[str], bool]:
+    """Kategorien, zu denen eine Zählzeile gehört, und ob das eindeutig ist.
+
+    Eine Karte des Kategorienüberblicks enthält mehrere Unterkategorien, je mit
+    eigener Zählzeile. Es gilt deshalb die Nummer davor in derselben Zeile,
+    sonst die nächste vorangehende Zeile, die mit einer Nummer beginnt. Erst
+    ohne solche Zeile zählen die Nummern im weiteren Umfeld.
+    """
+    zeilen = stelle.davor + (stelle.absatz[:beginn].splitlines() or [""])
+    fruehere = list(RE_ZAEHLZEILE.finditer(zeilen[-1]))
+    if fruehere:
+        schnitt = fruehere[-1].end()
+        zeilen[-1:] = [zeilen[-1][:schnitt], zeilen[-1][schnitt:]]
+    for abstand, zeile in enumerate(reversed(zeilen)):
+        treffer = RE_KATZEILE.match(zeile)
+        if treffer and treffer.group(1) in bekannte:
+            return [treffer.group(1)], True
+        if abstand == 0:
+            nummern = [t for t in RE_KATNUMMER.findall(zeile) if t in bekannte]
+            if nummern:
+                nummern = list(dict.fromkeys(nummern))
+                return nummern, len(nummern) == 1
+    nummern = _kategorien_im_umfeld(stelle, bekannte)
+    return nummern, len(nummern) == 1
+
+
 def _umfeld(stelle: Stelle) -> str:
     """Absatz, Formkontext und, bei Folien, der Text der ganzen Folie."""
     teile = [stelle.absatz, stelle.form_text]
@@ -676,11 +723,20 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
                     "zaehl", "fehler", stelle.ort,
                     "Die Zählzeile verletzt max(a, b, c, d) <= X <= N.", gefunden))
 
-            kandidaten = _kategorien_im_umfeld(stelle, bekannte)
+            kandidaten, eindeutig = _kategorien_der_zaehlzeile(
+                stelle, treffer.start(), bekannte)
             passend = [k for k in kandidaten
                        if all(ebene3[k][s] == ist[s]
                               for s in ("personen", "+", "-", "o", ">"))]
             if passend:
+                if not eindeutig:
+                    befunde.append(K.Befund(
+                        "zaehl", "warnung", stelle.ort,
+                        f"Die Zählzeile passt zu {', '.join(passend)}, die Zuordnung "
+                        "ist aber nicht eindeutig.",
+                        f"Im Umfeld stehen {', '.join(kandidaten)}. Setze die "
+                        "Nummer der Unterkategorie in dasselbe Textfeld direkt "
+                        f"über die Zählzeile: {gefunden!r}"))
                 continue
             if not kandidaten:
                 befunde.append(K.Befund(
@@ -743,7 +799,7 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
             if not roh.isdigit():
                 continue
             zahl = int(roh)
-            if zahl != kontext["einheiten"] and zahl != n_personen:
+            if zahl != kontext["einheiten"]:
                 if delta:
                     befunde.append(K.Befund(
                         "zaehl", "warnung", stelle.ort,
@@ -753,9 +809,8 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
                     continue
                 befunde.append(K.Befund(
                     "zaehl", "fehler", stelle.ort,
-                    f"Die genannte Zahl {treffer.group(0)!r} entspricht weder der "
-                    f"Zeilenzahl im Sheet Aussagen ({kontext['einheiten']}) noch N "
-                    f"({n_personen})."))
+                    f"Die genannte Zahl {treffer.group(0)!r} entspricht nicht der "
+                    f"Zeilenzahl im Sheet Aussagen ({kontext['einheiten']})."))
 
         ausserhalb = ohne_zitate(absatz)
         if re.search(r"\d\s*(%|Prozent)", ausserhalb):
@@ -795,17 +850,10 @@ def _neue_inhaltswoerter(zitat: str, eintrag) -> list[str]:
     return sorted(neu)
 
 
-def _ist_kuerzung(zitat: str, eintrag) -> bool:
-    """Prüft, ob das Zitat eine mit Auslassungszeichen gekürzte Fassung ist.
-
-    Jedes durch ``…`` getrennte Teilstück muss in der Ursprungszeile
-    zusammenhängend und in derselben Reihenfolge vorkommen. Solche Kürzungen
-    leben nur im Ergebnisdokument; die Arbeitsmappe behält die vollständige
-    Äußerung.
-    """
-    teile = [K.nur_wortkern(t) for t in re.split(r"\s*(?:…|\.\.\.)\s*", zitat)]
-    teile = [t for t in teile if t]
-    if len(teile) < 2:
+def _teile_in_folge(teile: list[str], eintrag) -> bool:
+    """Prüft, ob alle Teilstücke zusammenhängend und in Reihenfolge vorkommen."""
+    teile = [t for t in map(K.nur_wortkern, teile) if t]
+    if not teile:
         return False
     for basis in (eintrag["kern"], eintrag["kern_ohne_klammern"]):
         # Leerzeichen halten die Wortgrenzen: „ein Problem“ steht nicht in
@@ -820,6 +868,52 @@ def _ist_kuerzung(zitat: str, eintrag) -> bool:
         else:
             return True
     return False
+
+
+def _ist_kuerzung(zitat: str, eintrag) -> bool:
+    """Prüft, ob das Zitat eine mit Auslassungszeichen gekürzte Fassung ist.
+
+    Jedes durch ``…`` getrennte Teilstück muss in der Ursprungszeile
+    zusammenhängend und in derselben Reihenfolge vorkommen. Steht ``…`` nur am
+    Anfang oder Ende, gibt es ein einziges Teilstück. Solche Kürzungen leben nur
+    im Ergebnisdokument; die Arbeitsmappe behält die vollständige Äußerung.
+    """
+    teile = re.split(r"…|\.\.\.", zitat)
+    return len(teile) > 1 and _teile_in_folge(teile, eintrag)
+
+
+def _ist_klammerredaktion(zitat: str, eintrag) -> bool:
+    """Prüft, ob ein mit ``…`` gekürztes Zitat nur an Klammern abweicht.
+
+    Eine eckige Klammer ergänzt oder ersetzt Wörter sichtbar. Das Zitat muss
+    trotzdem überwiegend aus Wortlaut bestehen, und eine Verneinung der
+    Ursprungszeile darf nicht hinter der Klammer verschwinden.
+    """
+    teile = re.split(r"(\[[^\]]*\])|…|\.\.\.", zitat)
+    aussen, innen = teile[::2], [t for t in teile[1::2] if t]
+    if not innen or not re.search(r"…|\.\.\.", zitat):
+        return False
+    worte_aussen, worte_innen = (len(K.nur_wortkern(" ".join(liste)).split())
+                                 for liste in (aussen, innen))
+    return (worte_aussen >= worte_innen
+            and _teile_in_folge(aussen, eintrag)
+            and not _geaenderte_wortfolge(zitat, eintrag))
+
+
+def _ursprung_der_kuerzung(zitat: str, marker: str | None, pool):
+    """Sucht die Zeile, aus der ein mit ``…`` oder ``[…]`` bearbeitetes Zitat stammt.
+
+    Ein kurzer Ausschnitt ähnelt seiner langen Ursprungszeile nur wenig, der
+    Ähnlichkeitswert kann deshalb auf eine fremde Zeile zeigen. Steht der
+    Ausschnitt in mehreren Zeilen, gehen markierte Zeilen vor, danach Zeilen mit
+    der Bewertung des Markers.
+    """
+    zeilen = [e for e in pool
+              if _ist_kuerzung(zitat, e) or _ist_klammerredaktion(zitat, e)]
+    kern = K.nur_wortkern(zitat)
+    return max(zeilen, default=None,
+               key=lambda e: (e["stern"], e["bewertung"] == marker,
+                              K.aehnlichkeit(kern, e["kern"])))
 
 
 def _wortfolge_passt(zitat: str, basis: str, verneinungen: bool) -> bool:
@@ -908,7 +1002,8 @@ def _status(zitat: str, eintrag, wert: float) -> tuple[str, str]:
         return "VERIFIED", ""
     if _ist_kuerzung(zitat, eintrag):
         return "SMOOTHING_OK", "kuerzung"
-    if K.nur_wortkern(K.ohne_klammern(zitat)) == eintrag["kern_ohne_klammern"]:
+    if (K.nur_wortkern(K.ohne_klammern(zitat)) == eintrag["kern_ohne_klammern"]
+            or _ist_klammerredaktion(zitat, eintrag)):
         return "SMOOTHING_OK", "redaktion"
     if wert >= 0.75:
         if _neue_inhaltswoerter(zitat, eintrag):
@@ -1018,9 +1113,15 @@ def gate_zitat(stellen: list[Stelle], kontext: dict,
                 bester, wert, aus_pool = treffer_alle, wert_alle, False
             else:
                 bester, wert, aus_pool = treffer_stern, wert_stern, True
+            status, abweichung = _status(zitat, bester, wert)
+            if status != "VERIFIED":
+                ursprung = _ursprung_der_kuerzung(zitat, marker, pool_alle)
+                if ursprung is not None:
+                    bester, aus_pool = ursprung, True
+                    _, wert = _bester_treffer(zitat_norm, zitat_kern, [ursprung])
+                    status, abweichung = _status(zitat, bester, wert)
             if bester is not None and not bester["stern"]:
                 aus_pool = False
-            status, abweichung = _status(zitat, bester, wert)
 
             zuordenbar = bester is not None and status != "NOT_FOUND"
             protokoll.append({
