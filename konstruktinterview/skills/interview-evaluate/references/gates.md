@@ -111,7 +111,9 @@ weg, ist das `DRIFT`.
       Zwischenweg: Solches Material wird sinngemäß und ohne Anführungszeichen im
       Rahmentext wiedergegeben. Das Zitat-Gate prüft, ob der Text im Material
       **steht**; die Quellenart-Regel prüft, ob dieses Material
-      **Wortlautqualität** hat. Beides ist nötig.
+      **Wortlautqualität** hat. Beides ist nötig. Fehlt `--key`, steht die Regel
+      unter „Nicht geprüft“; fehlt die Quellenart einer zitierten Person, meldet
+      das Gate „Zitierfähigkeit nicht geprüft“ mit den betroffenen Kennungen.
 - [ ] Kein Zitat trägt Personenkennung, Interviewnummer oder Gruppenangabe.
 
 **Zitat-Registry.** Beim Bauen des Ergebnisdokuments wird je Zitat die Quellzeile

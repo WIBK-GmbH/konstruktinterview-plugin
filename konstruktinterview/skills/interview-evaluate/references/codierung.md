@@ -94,8 +94,9 @@ Die Zuordnung liegt in einer eigenen Datei mit dem Präfix `VERTRAULICH_`, die
 ```
 
 Fehlt die Spalte `Perspektivgruppe`, meldet das Prüfskript ausdrücklich
-„Registry-Gegenprüfung nicht durchgeführt“. Eine still passierende Prüfung ist
-gefährlicher als eine, die es gar nicht gibt.
+„Registry-Gegenprüfung nicht durchgeführt“. Fehlt die Quellenart einer zitierten
+Person, meldet es „Zitierfähigkeit nicht geprüft“. Eine still passierende
+Prüfung ist gefährlicher als eine, die es gar nicht gibt.
 
 **Stabilitätsregel.** Bei Fortschreibung werden Kennungen nur ergänzt, nie neu
 vergeben. Eine Person behält ihre Kennung über alle Versionsstände.
@@ -123,7 +124,8 @@ nicht, ob dieses Material Wortlautqualität hat. Beides ist zu unterscheiden.
 im Workbook, im Sheet `Info`. Das Sheet `Aussagen` führt bewusst keine
 Perspektivspalte, damit bei vielen Zeilen keine Inkonsistenz entstehen kann. Die
 Registry muss partitionierend sein: jede Kennung genau einmal, Summe der
-Gruppengrößen gleich N. Vor jedem Abschluss eines Standes wird sie gegen den
+Gruppengrößen gleich N. Jeder Gruppenname kommt nur einmal vor, sonst brechen die
+Skripte mit Exit-Code 2 ab. Vor jedem Abschluss eines Standes wird sie gegen den
 Pseudonymschlüssel gegengeprüft; ungeprüft driftet sie.
 
 ## 3. Kodiereinheit bilden
