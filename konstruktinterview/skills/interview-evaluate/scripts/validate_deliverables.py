@@ -1268,7 +1268,8 @@ def _satz_der_zahl(absatz: str, treffer) -> tuple[str, int]:
 def _teilsatz(satz: str, position: int, namen: dict) -> str:
     """Teilsatz der Äußerungszahl an ``position``.
 
-    In der Rückgabe steht „¤“ für die Zahl und „§“ für jede Kategorie.
+    In der Rückgabe steht „¤“ für die Zahl, „§“ für jede Kategorie und „¶“ für
+    eine weitere Äußerungszahl, die den Teilsatz am Anfang oder Ende begrenzt.
 
     Kommas in einer Aufzählung von Kategorien, in einer Klammer und um einen
     Relativsatz trennen ihn nicht: In „Jede der Kategorien 1.1, 1.2 und 2.1
@@ -1296,10 +1297,10 @@ def _teilsatz(satz: str, position: int, namen: dict) -> str:
     davor, danach = satz[:position], satz[position:]
     for zahl in RE_EINHEITEN.finditer(satz):
         if zahl.start() < position:
-            davor = satz[zahl.end():position]
+            davor = "¶" + satz[zahl.end():position]
         elif zahl.start() > position:
             # „je“ direkt vor der nächsten Zahl gehört zu ihr.
-            danach = RE_JE_AM_ENDE.sub("", satz[position:zahl.start()])
+            danach = RE_JE_AM_ENDE.sub("", satz[position:zahl.start()]) + "¶"
             break
     return re.split(r"[,;]", davor)[-1] + RE_EINHEITEN.sub(
         "¤", re.split(r"[,;]", danach)[0], count=1)
@@ -1403,20 +1404,28 @@ def _bewertung_des_anteils(stelle: Stelle, absatz: str, teilsatz: str,
 
     vorn, _, hinten = teilsatz.partition("¤")
     direkt = re.split(r"\b(?:und|sowie|aber)\b", vorn)[-1]
-    hinten = re.split(r"\b(?:und|sowie|aber)\b(?=[^¤]*\d)|[\d|]", hinten)[0]
+    hinten = hinten.split("|")[0]
+    if hinten.endswith("¶"):
+        # Ab dem letzten „und“ gehört der Text zur nächsten Zahl.
+        hinten = RE_ANTEIL.sub("", hinten[:-1])
+        hinten = re.sub(r"\b(?:und|sowie|aber)\b(?!.*\b(?:und|sowie|aber)\b).*", "",
+                        hinten, flags=re.DOTALL)
+    dahinter = re.split(r"\b(?:und|sowie|aber)\b(?=.*\d)|\d", hinten)[0]
     if re.search(r"\b(?:nicht|kein\w*|weder)\b", vorn + hinten, re.IGNORECASE):
         return set(), False
-    zeichen = bewertungen(hinten) or bewertungen(direkt) and bewertungen(vorn)
+    # „Positiv und negativ sind 4 von ¤“, aber „¶ negativ und neutral 2 von ¤“
+    zeichen = bewertungen(dahinter) or bewertungen(direkt) and bewertungen(
+        direkt if "¶" in vorn else vorn)
     # Eine Bewertung am Anfang gehört zur Angabe in der Tabellenzelle davor:
     # „| 3 von 9 Äußerungen negativ | 1 von ¤ positiv |“.
-    direkt = re.sub(rf"^\s*{RE_BEWERTUNGSWORT.pattern}\s*\|", " ", direkt,
+    direkt = re.sub(rf"^¶\s*{RE_BEWERTUNGSWORT.pattern}\s*\|", " ", direkt,
                     flags=re.IGNORECASE)
     for name in kontext["namen"].values():
         vorn = re.sub(f"(?<=§)(?:{name.pattern})", " ", vorn, flags=re.IGNORECASE)
     rest = [wort for wort in re.findall(r"\w+", RE_ANTEIL.sub(" ", vorn) + hinten)
             if wort.casefold() not in OHNE_EINSCHRAENKUNG
             and not RE_BEWERTUNGSWORT.fullmatch(wort)]
-    eindeutig = not rest and bewertungen(direkt + hinten) == zeichen and \
+    eindeutig = not rest and bewertungen(direkt + dahinter) <= zeichen and \
         not _genannte_gruppen(f"{stelle.titel}\n{absatz}", kontext["registry"] or {})
     return zeichen, eindeutig
 
