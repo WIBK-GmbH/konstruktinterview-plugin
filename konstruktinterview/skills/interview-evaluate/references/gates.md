@@ -177,8 +177,10 @@ nicht am Namen allein: eine Unterkategorie an „1.1“, eine Hauptkategorie an
 Arbeitsmappe. Nennt der Satz oder die Tabellenzeile eine Kategorie, vergleicht
 das Gate die Zahl mit den Äußerungen dieser Kategorie. Steht dort keine, gilt wie
 bei der Zählzeile die nächste Zeile darüber, die mit einer Kategorie beginnt,
-danach der Titel. Ohne Kategorie gilt die Gesamtzahl. Nennt der Satz mehrere Kategorien, gilt ihre Summe; mit „je“ oder
-„jeweils“ gilt die Zahl für jede Kategorie einzeln.
+danach der Titel. Ohne Kategorie gilt die Gesamtzahl. Nennt der Satz mehrere
+Kategorien, gilt ihre Summe. Steht „je“, „jeweils“ oder „jede“ im selben Teilsatz
+wie die Zahl, gilt sie für jede Kategorie einzeln, auch bei einer Aufzählung wie
+„Jede der Kategorien 1.1, 1.2 und 2.1 umfasst …“.
 
 | Beispiel (32 Äußerungen, davon neun in 1.1) | Ergebnis |
 |---|---|
