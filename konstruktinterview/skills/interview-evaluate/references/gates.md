@@ -209,6 +209,21 @@ Eine Anzahl ohne das Wort „Äußerungen“, „Aussagen“ oder „Codiereinhe
 vergleicht das Gate nicht, etwa die 9 in „Von den 32 Äußerungen entfallen 9 auf
 1.1“. Prüfe sie von Hand oder schreibe „9 von 32 Äußerungen“.
 
+**Anteile an Äußerungen.** „3 von 9 Äußerungen“ zählt keine Personen, die 9 muss
+deshalb nicht N sein. Das Gate vergleicht die 9 wie jede Äußerungszahl. Die 3
+vergleicht es, wenn derselbe Teilsatz eine Bewertung nennt: positiv, negativ oder
+kritisch, neutral, Veränderungswunsch.
+
+| Beispiel (neun Äußerungen in 1.1, davon drei negativ; N = 6) | Ergebnis |
+|---|---|
+| „In 1.1 sind 3 von 9 Äußerungen negativ.“ | in Ordnung in der Prozessnotiz, Warnung im Ergebnisdokument |
+| „In 1.1 sind 4 von 9 Äußerungen negativ.“ | Fehler: Drei Äußerungen sind negativ |
+| „In 1.1 sind 3 von 8 Äußerungen negativ.“ | Fehler: 1.1 hat neun Äußerungen |
+| „In 1.1 sind 2 von 9 Äußerungen aus der Fertigung negativ.“ | Warnung: Der Satz schränkt die Angabe weiter ein |
+| „In 1.1 sind 3 von 9 Äußerungen besonders deutlich.“ | Warnung: Die 3 ist nicht gegengeprüft |
+| „In 1.1 sind 3 von 9 negativ.“ | Fehler: Ohne Zähleinheit gilt die Angabe für Personen |
+| „3 von 4 Unterkategorien sind belegt.“ | Warnung: Beide Zahlen sind nicht gegengeprüft |
+
 **Zahlen in Zitaten zählen nicht mit.** Sagt eine befragte Person „Bei uns sind
 3 von 5 Kolleginnen gegangen“, ist das keine Bezugsgröße der Auswertung. Das
 Zähl-Gate und der Kongruenz-Lint lassen den Text wörtlicher Zitate deshalb aus;
