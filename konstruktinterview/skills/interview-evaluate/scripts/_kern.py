@@ -595,8 +595,11 @@ TEXTATTRIBUTE = {
 RE_KOPFZEILENCODE = re.compile(
     r'&(?:&|"[^"]*"|K[0-9A-F]{6}|K\d\d[+-]\d{3}|\d+|[A-Z])', re.IGNORECASE)
 # Formatierung mitten im Wort trennt keinen Text, jedes andere Element schon.
+FORMATELEMENTE = ("font", "span", "a", "b", "i", "u", "s", "strike", "strong",
+                  "em", "small", "big", "sub", "sup", "ins", "del", "r", "t")
 RE_FORMAT_TAG = re.compile(
-    r"</?(?:font|span|b|i|u|s|strong|em|sub|sup)\b[^>]*>", re.IGNORECASE)
+    rf"<!--(?!\[).*?-->|</?(?:[\w.-]+:)?(?:{'|'.join(FORMATELEMENTE)})(?=[\s/>])[^>]*>",
+    re.IGNORECASE | re.DOTALL)
 # Excel und PowerPoint schreiben Steuerzeichen als „_x000D_“.
 RE_STEUERZEICHEN = re.compile(r"_x(00[0-9A-F]{2})_", re.IGNORECASE)
 RE_ATTRIBUT = re.compile(r"""([\w:]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
@@ -616,6 +619,18 @@ def _text_ohne_tags(markup: str) -> str:
         r"<[^>]*>", " ", RE_FORMAT_TAG.sub("", markup))).strip()
 
 
+def _mischtext(element) -> str:
+    """Wie ``_text_ohne_tags`` für ein gelesenes Element, mit jedem Namensraum."""
+    teile = [element.text or ""]
+    for kind in element:
+        name, text = _lokaler_name(kind).lower(), _mischtext(kind)
+        trennt = name not in FORMATELEMENTE and (
+            text.strip() or name in ("br", "cr", "tab", "p", "div"))
+        teile += [" ", text, " " if text else ""] if trennt else [text]
+        teile.append(kind.tail or "")
+    return "".join(teile)
+
+
 def _xml_texte(element):
     """Liefert je Textelement ``(Elementname, Text)``.
 
@@ -631,7 +646,7 @@ def _xml_texte(element):
             return
     if name == "textbox":
         # VML mischt Text und Formatierung wie HTML.
-        yield name, _text_ohne_tags(ElementTree.tostring(element, "unicode"))
+        yield name, _mischtext(element).strip()
         return
     if re.fullmatch(r"(?:odd|even|first)(?:Header|Footer)", name):
         ersatz = {"&&": "&", "&L": "\n", "&C": "\n", "&R": "\n"}
