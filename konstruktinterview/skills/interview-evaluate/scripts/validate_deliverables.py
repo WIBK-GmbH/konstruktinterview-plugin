@@ -202,14 +202,20 @@ RE_GESAMTZAHL = re.compile(
     re.IGNORECASE)
 # Wort, das eine Zahl auf jede genannte Kategorie einzeln bezieht
 RE_JE_KATEGORIE = re.compile(r"\b(?:je|jeweils|pro|jede[rns]?|sowohl)\b", re.IGNORECASE)
+KATEGORIEWORT = r"(?:(?:Unter|Haupt|Ober)?kategorien?\s+)?"
 # „9 Äußerungen auf 1.1“: Text zwischen der Zahl und der Kategorie dahinter
 RE_DIREKT_DAHINTER = re.compile(
-    r"\s*(?:auf|in|bei|unter|zu|für)\s+(?:(?:die|der|den)\s+)?"
-    r"(?:(?:Unter|Haupt|Ober)?kategorien?\s+)?", re.IGNORECASE)
+    rf"\s*(?:auf|in|bei|unter|zu|für)\s+(?:(?:die|der|den)\s+)?{KATEGORIEWORT}",
+    re.IGNORECASE)
 RE_AUFZAEHLUNG = re.compile(
-    r"\s*(?:,|und|sowie|oder|/|&)\s*(?:(?:Unter)?kategorie\s+)?", re.IGNORECASE)
+    rf"\s*(?:,|und|sowie|oder|/|&)\s*{KATEGORIEWORT}", re.IGNORECASE)
+RE_BEREICH = re.compile(rf"\s*(?:bis|–|-)\s*{KATEGORIEWORT}", re.IGNORECASE)
+# „Hauptkategorien 1 und 2“; in „Kategorie 1 und 5 Personen“ zählt die 5 Personen.
+HAUPTNUMMER = r"\d+\b(?![.,]\d)(?!\s+(?:von\s+\d|\w*" \
+    r"(?:person|äußerung|aussage|einheit|interview|zitat|prozent)))"
 RE_HAUPTKATEGORIE = re.compile(
-    r"\b(?:Haupt|Ober)?kategorie\s+(\d+)\b(?![.,]\d)", re.IGNORECASE)
+    rf"\b(?:Haupt|Ober)?kategorien?\s+({HAUPTNUMMER}"
+    rf"(?:\s*(?:,|und|sowie|oder|bis|–|-|/|&)\s*{HAUPTNUMMER})*)", re.IGNORECASE)
 RE_KENNUNG_IM_TEXT = re.compile(r"\bP\d{2}\b")
 # Bewertungsmarker vor einem Zitat, etwa „+  „…“.
 RE_ZITATMARKER = re.compile(r"^\s*([+\-o>])\s{1,3}(?=[„\"»‹])")
@@ -983,16 +989,18 @@ def _genannte_kategorien(text: str, bekannte) -> list[tuple[str, int, int]]:
     haupt = {k.split(".")[0] for k in bekannte}
     funde = [(t.group(0), *t.span()) for t in RE_KATNUMMER.finditer(text)
              if t.group(0) in bekannte]
-    funde += [(t.group(1), *t.span(1)) for t in RE_HAUPTKATEGORIE.finditer(text)
-              if t.group(1) in haupt]
+    funde += [(z.group(0), t.start(1) + z.start(), t.start(1) + z.end())
+              for t in RE_HAUPTKATEGORIE.finditer(text)
+              for z in re.finditer(r"\d+", t.group(1)) if z.group(0) in haupt]
     funde.sort(key=lambda fund: fund[1])
-    folge = sorted(bekannte, key=K.kat_sortkey)
     ergebnis = funde[:1]
     for vorher, fund in zip(funde, funde[1:]):
-        if {vorher[0], fund[0]} <= set(folge) and re.fullmatch(
-                r"\s*(?:bis|–|-)\s*(?:Kategorie\s+)?", text[vorher[2]:fund[1]]):
-            ergebnis += [(k, *fund[1:]) for k in
-                         folge[folge.index(vorher[0]) + 1:folge.index(fund[0])]]
+        if RE_BEREICH.fullmatch(text[vorher[2]:fund[1]]):
+            for ebene in (bekannte, haupt):
+                folge = sorted(ebene, key=K.kat_sortkey)
+                if vorher[0] in folge and fund[0] in folge:
+                    ergebnis += [(k, *fund[1:]) for k in folge[
+                        folge.index(vorher[0]) + 1:folge.index(fund[0])]]
         ergebnis.append(fund)
     return ergebnis
 
@@ -1085,7 +1093,8 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
     if not kategorien:
         return None if zahl == gesamt else befund(
             "fehler", f"Die genannte Zahl {gefunden!r} entspricht nicht der "
-                      f"Zeilenzahl im Sheet Aussagen ({gesamt}).")
+                      f"Zeilenzahl im Sheet Aussagen ({gesamt}).",
+            "Zählt sie die Äußerungen einer Kategorie, nenne deren Nummer.")
 
     je_kategorie = [sum(werte["gesamt"] for nummer, werte in kontext["ebene2"].items()
                         if f"{nummer}.".startswith(f"{kategorie}."))

@@ -171,7 +171,8 @@ Zählzeilen auf einer Karte sind deshalb ein Fehler. Steht die Nummer nicht dort
 und nennt die Folie mehrere Unterkategorien, meldet das Gate eine Warnung: Die
 Zahl passt zu einer der Kategorien, die Zuordnung ist nicht geprüft.
 
-**Zuordnung der Äußerungszahl.** Nennt der Satz oder die Tabellenzeile eine
+**Zuordnung der Äußerungszahl.** Das Gate erkennt eine Kategorie an ihrer Nummer,
+nicht am Namen. Nennt der Satz oder die Tabellenzeile die Nummer einer
 Unter- oder Hauptkategorie, vergleicht das Gate die Zahl mit den Äußerungen
 dieser Kategorie. Steht dort keine, gilt wie bei der Zählzeile die nächste Zeile
 darüber, die mit einer Nummer beginnt, danach der Titel. Ohne Kategorie gilt die
