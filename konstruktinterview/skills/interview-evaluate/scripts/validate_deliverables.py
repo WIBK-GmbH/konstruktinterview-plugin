@@ -84,7 +84,15 @@ ANFÜHRUNGSZEICHEN
   anderen Formen werden geprüft und zusätzlich als Typografiebefund gemeldet.
   Keine Variante bleibt unsichtbar: Ein Zitat, das das Gate nicht sieht, wäre
   ein grün protokolliertes Gate ohne Prüfung. Die Länge des Zitats spielt keine
-  Rolle. Ein typografisches Anführungszeichen ohne Gegenstück ist blockierend.
+  Rolle. Ein typografisches Anführungszeichen ohne Gegenstück ist blockierend,
+  ebenso ein gerades, das ein Zitat eröffnet und nicht schließt. Zollzeichen
+  hinter einer Ziffer sind keine Anführungszeichen.
+
+ZEILENUMBRÜCHE IM BERICHT
+  In einer Markdown-Datei gehören aufeinanderfolgende Zeilen zu einem Absatz,
+  bis eine Leerzeile, eine Überschrift, ein Listenpunkt, eine Tabellenzeile
+  oder ein Zitat mit eigenem Marker folgt. Zitate und Zahlen werden über den
+  Zeilenumbruch hinweg geprüft. Der Ort lautet dann „Zeile 12 bis 14“.
 
 DENYLIST
   Textdatei, ein Begriff je Zeile, Zeilen mit # sind Kommentare. Klarnamen,
@@ -182,6 +190,22 @@ RE_EINHEITEN = re.compile(
     r"(?<![\d.])(\d{1,3}(?:\.\d{3})+|\d+)\s*(?:codierte\s+)?"
     r"(Äußerungen|Aussagen|Codiereinheiten)", re.IGNORECASE)
 RE_KENNUNG_IM_TEXT = re.compile(r"\bP\d{2}\b")
+# Bewertungsmarker vor einem Zitat, etwa „+  „…“.
+RE_ZITATMARKER = re.compile(r"^\s*([+\-o>])\s{1,3}(?=[„\"»‹])")
+# Kurzer Begriff in geraden Zeichen; das Zitat-Gate prüft ihn nicht.
+RE_BEGRIFF_GERADE = re.compile(r"\"[^\"\s](?:[^\"]{0,7}[^\"\s])?\"")
+# Gerades Zeichen vor einem Wort, das nicht hinter Wort oder Satzzeichen steht.
+RE_OEFFNUNG_GERADE = re.compile(r"(?<![\w.,;!?)\]])\"(?=\s*[\w\[(…‚'*_])")
+
+# Aufbau einer Markdown-Datei: Zeilen, die nie zu einem Absatz mit der nächsten
+# gehören (Überschrift, Tabellenzeile, Trennlinie, Codezaun), Listenpunkte und
+# Zitatblöcke.
+RE_MD_UEBERSCHRIFT = re.compile(r"^ {0,3}#{1,6}\s")
+RE_MD_EINZELZEILE = re.compile(
+    r"^\s*(?:#{1,6}\s|\||```|~~~|(?:-\s*){3,}$|(?:\*\s*){3,}$|(?:_\s*){3,}$)")
+RE_MD_TABELLENKOPF = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
+RE_MD_LISTENPUNKT = re.compile(r"^\s*(?:[-*+•]|(\d{1,9})[.)])\s+")
+RE_MD_ZITATBLOCK = re.compile(r"^\s*(?:>\s?)+")
 # Kürzere Texte in Anführungszeichen sind Begriffe, keine Zitate. Das
 # Zitat-Gate prüft sie nicht, das Zähl-Gate liest sie als eigenen Text.
 ZITAT_MINDESTLAENGE = 10
@@ -277,15 +301,19 @@ def ungepruefte_anfuehrung(text: str) -> str | None:
 
     Ohne Gegenstück oder in einer fremden Form (``«…»``, ``“…”``) entsteht keine
     Zitatspanne, das Zitat bliebe ungeprüft. Zeichen direkt nach einer Ziffer
-    gelten als Zollzeichen.
+    gelten als Zollzeichen. Ein gerades Zeichen zählt nur, wenn es ein Zitat
+    eröffnet und nicht zu einem kurzen Begriff wie ``"Zusage"`` gehört.
     """
     belegt = set()
     for start, inhalt, _ in zitatspannen(text):
         belegt.update(range(start - 1, start + len(inhalt) + 1))
-    for treffer in re.finditer(r"[„»«‹›]|(?<!\d)[“”]", text):
-        if treffer.start() not in belegt:
-            return text[treffer.start():]
-    return None
+    for treffer in RE_BEGRIFF_GERADE.finditer(text):
+        belegt.update((treffer.start(), treffer.end() - 1))
+    offen = [treffer.start()
+             for muster in (r"[„»«‹›]|(?<!\d)[“”]", RE_OEFFNUNG_GERADE)
+             for treffer in re.finditer(muster, text)
+             if treffer.start() not in belegt]
+    return text[min(offen):] if offen else None
 
 
 def ohne_zitate(text: str, mindestlaenge: int = 0) -> str:
@@ -423,11 +451,77 @@ def stellen_aus_pptx(pfad: str, artefakt: str = "Deck") -> list[Stelle]:
     return stellen
 
 
-def stellen_aus_markdown(pfad: str, artefakt: str = "Bericht") -> list[Stelle]:
-    """Zerlegt eine Markdown-Datei in Absätze; jede Zeile ist eine Stelle.
+def _tabellenzeilen(zeilen: list[str]) -> set[int]:
+    """Indizes der Zeilen von Tabellen, auch ohne Strich am Zeilenanfang."""
+    ergebnis: set[int] = set()
+    for index, zeile in enumerate(zeilen):
+        if index and "|" in zeile and "|" in zeilen[index - 1] \
+                and RE_MD_TABELLENKOPF.match(zeile):
+            ergebnis.add(index - 1)
+            while index < len(zeilen) and "|" in zeilen[index]:
+                ergebnis.add(index)
+                index += 1
+    return ergebnis
 
-    Der Formkontext einer Zeile ist ihre letzte vorangehende Überschrift. Nur so
-    erkennen die Gates, zu welchem Abschnitt eine Tabellenzeile gehört, etwa die
+
+def _setzt_absatz_fort(absatz: list[str], zeile: str) -> bool:
+    """Prüft, ob eine Markdown-Zeile den Absatz fortsetzt."""
+    if zeile.lstrip().startswith(">"):
+        if not absatz[0].lstrip().startswith(">"):
+            return False
+        if RE_ZITATMARKER.match(zeile):
+            # Ein neues Zitat, solange das vorige nicht offen ist.
+            return ungepruefte_anfuehrung("\n".join(absatz)) is not None
+        zeile = RE_MD_ZITATBLOCK.sub("", zeile)
+    if RE_ZITATMARKER.match(zeile):
+        return False
+    punkt = RE_MD_LISTENPUNKT.match(zeile)
+    if punkt is None:
+        return True
+    if punkt.group(1) in (None, "1"):
+        return False
+    # „14. Juni“ am Zeilenanfang ist nur in einer nummerierten Liste ein
+    # neuer Punkt, und dort nur ohne Einrückung unter den Text des Punkts.
+    voriger = RE_MD_LISTENPUNKT.match(absatz[0])
+    return not (voriger and voriger.group(1)
+                and len(zeile) - len(zeile.lstrip()) < len(voriger.group(0)))
+
+
+def _markdown_absaetze(text: str) -> list[tuple[int, list[str]]]:
+    """Liefert je Absatz die Nummer der ersten Zeile und die Zeilen.
+
+    Ein Zeilenumbruch im Fließtext beendet in Markdown keinen Absatz. Ein über
+    zwei Zeilen umbrochenes Zitat bliebe sonst ungeprüft. Überschriften,
+    Listenpunkte, Tabellenzeilen und Zitate mit Marker sind eigene Absätze.
+    """
+    zeilen = text.splitlines()
+    tabelle = _tabellenzeilen(zeilen)
+    absaetze: list[tuple[int, list[str]]] = []
+    offen = False
+    for index, zeile in enumerate(zeilen):
+        if not RE_MD_ZITATBLOCK.sub("", zeile).strip():
+            offen = False
+        elif index in tabelle or RE_MD_EINZELZEILE.match(zeile):
+            absaetze.append((index + 1, [zeile]))
+            offen = False
+        elif offen and _setzt_absatz_fort(absaetze[-1][1], zeile):
+            absatz = absaetze[-1][1]
+            absatz[-1] = absatz[-1].rstrip()
+            if absatz[0].lstrip().startswith(">"):
+                zeile = RE_MD_ZITATBLOCK.sub("", zeile)
+            absatz.append(zeile.strip())
+        else:
+            absaetze.append((index + 1, [zeile]))
+            offen = True
+    return absaetze
+
+
+def stellen_aus_markdown(pfad: str, artefakt: str = "Bericht") -> list[Stelle]:
+    """Zerlegt eine Markdown-Datei in Absätze; jeder Absatz ist eine Stelle.
+
+    Die Zeilen eines Absatzes bleiben durch ``\\n`` getrennt. Der Formkontext
+    eines Absatzes ist seine letzte vorangehende Überschrift. Nur so erkennen
+    die Gates, zu welchem Abschnitt eine Tabellenzeile gehört, etwa die
     Gruppenüberschrift über einer nach Perspektivgruppen aufgeschlüsselten
     Tabelle oder die Überschrift eines Delta-Abschnitts.
     """
@@ -438,17 +532,19 @@ def stellen_aus_markdown(pfad: str, artefakt: str = "Bericht") -> list[Stelle]:
     stellen = []
     ueberschrift = ""
     abschnitt: list[str] = []
-    for nummer, zeile in enumerate(text.splitlines(), start=1):
-        if not zeile.strip():
-            continue
-        if re.match(r"^#{1,6}\s", zeile):
-            ueberschrift = zeile.strip()
+    for nummer, zeilen in _markdown_absaetze(text):
+        absatz = "\n".join(zeilen)
+        if RE_MD_UEBERSCHRIFT.match(absatz):
+            ueberschrift = absatz.strip()
             abschnitt = []
-        form_text = f"{ueberschrift}\n{zeile}" if ueberschrift else zeile
-        stellen.append(Stelle(artefakt, 0, f"Zeile {nummer}", zeile,
+        ort = f"Zeile {nummer}"
+        if len(zeilen) > 1:
+            ort += f" bis {nummer + len(zeilen) - 1}"
+        form_text = f"{ueberschrift}\n{absatz}" if ueberschrift else absatz
+        stellen.append(Stelle(artefakt, 0, ort, absatz,
                               form_text, text, False, ueberschrift,
                               abschnitt))
-        abschnitt.append(zeile)
+        abschnitt.extend(zeilen)
     return stellen
 
 
@@ -627,7 +723,9 @@ def _kategorien_der_zaehlzeile(stelle: Stelle, vorspann: str,
     sonst die nächste vorangehende Zeile, die mit einer Nummer beginnt. Erst
     ohne solche Zeile zählen die Nummern im weiteren Umfeld.
     """
-    zeilen = stelle.davor + (vorspann.splitlines() or [""])
+    # Der Platzhalter hält die letzte Zeile, auch wenn sie noch leer ist.
+    zeilen = stelle.davor + (vorspann + "\0").splitlines()
+    zeilen[-1] = zeilen[-1][:-1]
     fruehere = list(RE_ZAEHLZEILE.finditer(zeilen[-1]))
     if fruehere:
         schnitt = fruehere[-1].end()
@@ -711,7 +809,7 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
             hat_personen = bool(treffer.group(3))
             a, b, c, d = (int(treffer.group(i)) for i in (4, 5, 6, 7))
             ist = {"personen": x, "+": a, "-": b, "o": c, ">": d}
-            gefunden = treffer.group(0)
+            gefunden = " ".join(treffer.group(0).split())
             gruppe = _gruppen_bezugsgroesse(stelle, gruppen, n) if n != n_personen else None
 
             # Delta-Kontext nimmt die Zählzeile unabhängig vom Nenner aus. Eine
@@ -784,7 +882,7 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
             if any(start <= treffer.start() < ende for start, ende in verbraucht):
                 continue
             x, n = int(treffer.group(1)), int(treffer.group(2))
-            gefunden = treffer.group(0)
+            gefunden = " ".join(treffer.group(0).split())
             if n != n_personen:
                 gruppe = _gruppen_bezugsgroesse(stelle, gruppen, n)
                 if gruppe:
@@ -812,7 +910,11 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
                     "zaehl", "fehler", stelle.ort,
                     f"{gefunden!r} nennt mehr Personen als die Stichprobe umfasst."))
                 continue
-            treffer_kat = [t for t in RE_KATNUMMER.findall(absatz) if t in bekannte]
+            # Es gilt die Nummer derselben Zeile, sonst die des Absatzes.
+            anfang = absatz.rfind("\n", 0, treffer.start()) + 1
+            zeile = absatz[anfang:].split("\n", 1)[0]
+            treffer_kat = [t for t in RE_KATNUMMER.findall(zeile) if t in bekannte] \
+                or [t for t in RE_KATNUMMER.findall(absatz) if t in bekannte]
             if len(treffer_kat) == 1:
                 kategorie = treffer_kat[0]
                 if x > ebene1[kategorie]:
@@ -827,18 +929,23 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
             roh = treffer.group(1).replace(".", "")
             if not roh.isdigit():
                 continue
+            if "\n" in treffer.group(0) and \
+                    re.match(r"\s*[:\d]", absatz[treffer.end():]):
+                # Zwei Zeilen mit Kopfdaten: „Stand: 5“ und „Aussagen: 23“.
+                continue
+            gefunden = " ".join(treffer.group(0).split())
             zahl = int(roh)
             if zahl != kontext["einheiten"]:
                 if delta:
                     befunde.append(K.Befund(
                         "zaehl", "warnung", stelle.ort,
-                        f"Die Zahl {treffer.group(0)!r} stammt aus einem früheren "
+                        f"Die Zahl {gefunden!r} stammt aus einem früheren "
                         "Stand und steht im Delta-Kontext; sie wird nicht gegen die "
                         "Arbeitsmappe geprüft."))
                     continue
                 befunde.append(K.Befund(
                     "zaehl", "fehler", stelle.ort,
-                    f"Die genannte Zahl {treffer.group(0)!r} entspricht nicht der "
+                    f"Die genannte Zahl {gefunden!r} entspricht nicht der "
                     f"Zeilenzahl im Sheet Aussagen ({kontext['einheiten']})."))
 
         ausserhalb = ohne_zitate(stelle.absatz)
@@ -1105,10 +1212,10 @@ def _zitate_der_stelle(stelle: Stelle):
     """
     absatz = stelle.absatz
     marker = None
-    kopf = re.match(r"^\s*([+\-o>])\s{1,3}(?=[„\"»‹])", absatz)
+    kopf = RE_ZITATMARKER.match(absatz)
     if kopf:
         marker = kopf.group(1)
-    return [(inhalt.strip(), marker if index == 0 else None, art)
+    return [(" ".join(inhalt.split()), marker if index == 0 else None, art)
             for index, (_, inhalt, art) in enumerate(zitatspannen(absatz))]
 
 
@@ -1305,8 +1412,10 @@ def gate_konsistenz(stellen: list[Stelle], kontext: dict,
 
     muster = re.compile(r"^\s*(\d+\.\d{1,2})\.?[\s:]+(.{2,80})$")
     gefundene_namen: dict[str, dict[str, list[str]]] = {}
-    for stelle in stellen:
-        treffer = muster.match(stelle.absatz.strip())
+    zeilen = [(stelle, zeile) for stelle in stellen
+              for zeile in stelle.absatz.split("\n")]
+    for stelle, zeile in zeilen:
+        treffer = muster.match(zeile.strip())
         if not treffer or treffer.group(1) not in bekannte:
             continue
         nummer = treffer.group(1)
@@ -1387,7 +1496,7 @@ def gate_konsistenz(stellen: list[Stelle], kontext: dict,
                 "Einfache Anführungszeichen sind nicht paarig gesetzt.",
                 "Binnenzitate stehen in ‚…‘. " + text[:70]))
         # Das Zitatformat schreibt zwei Leerzeichen hinter dem Marker vor.
-        ohne_marker = re.sub(r"^\s*[+\-o>]\s{1,3}(?=[„\"»‹])", "", text)
+        ohne_marker = RE_ZITATMARKER.sub("", text)
         if "  " in ohne_marker:
             befunde.append(K.Befund("konsistenz", "warnung", stelle.ort,
                                     "Doppeltes Leerzeichen.", text[:70]))
@@ -1400,7 +1509,7 @@ def gate_konsistenz(stellen: list[Stelle], kontext: dict,
     if glossar:
         for alt, neu in (glossar.get("verboten") or {}).items():
             for stelle in stellen:
-                if alt.casefold() in stelle.absatz.casefold():
+                if K.normtext(alt).casefold() in K.normtext(stelle.absatz).casefold():
                     befunde.append(K.Befund(
                         "konsistenz", "warnung", stelle.ort,
                         f"Der Begriff {alt!r} sollte laut Glossar {neu!r} heißen."))
@@ -1420,7 +1529,7 @@ def gate_kongruenz(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
     for stelle in stellen:
         # Zitate ändern sich bei einem Datenupdate nicht.
         absatz = ohne_zitate(stelle.absatz, ZITAT_MINDESTLAENGE)
-        unten = absatz.casefold()
+        unten = K.normtext(absatz).casefold()
         zahlen = [(int(t.group(1)), int(t.group(2))) for t in RE_VON.finditer(absatz)]
         if not zahlen:
             continue
@@ -1430,7 +1539,7 @@ def gate_kongruenz(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
                     "kongruenz", "warnung", stelle.ort,
                     f"Zahlwort {wort!r} steht neben einer Zahlenangabe.",
                     "Nach einem Datenupdate wird die Ziffer ersetzt und der Satz "
-                    f"drumherum nicht mitgelesen: {stelle.absatz[:110]!r}"))
+                    f"drumherum nicht mitgelesen: {K.normtext(stelle.absatz)[:110]!r}"))
         for x, n in zahlen:
             if n != n_personen:
                 continue
@@ -1465,7 +1574,7 @@ def gate_anonym(stellen: list[Stelle], kontext: dict,
     quellen += [(f"Kategoriensystem!{k['excel_zeile']}", str(k["ankerbeispiel"] or ""))
                 for k in kontext["mappe"]["katsys"]]
     for ort, text in quellen:
-        unten = text.casefold()
+        unten = K.normtext(text).casefold()
         for kandidat, grund in KANDIDATEN_ANONYM:
             if kandidat in unten:
                 befunde.append(K.Befund(
@@ -1532,22 +1641,37 @@ def gate_registry(kontext: dict, key_pfad, schluesselgruppen) -> list[K.Befund]:
 
 
 def gate_wortlaut(stellen: list[Stelle], baseline: list[Stelle]) -> list[K.Befund]:
-    """Meldet jede Prosaänderung gegenüber dem freigegebenen Stand."""
+    """Meldet jede Prosaänderung gegenüber dem freigegebenen Stand.
+
+    Ein Absatz gilt als unverändert, wenn er im Ganzen übereinstimmt. Sonst
+    vergleicht das Gate seine Zeilen: Ein Folientext-Export kann die Absätze
+    einer Folie ohne Leerzeile untereinander führen.
+    """
     befunde: list[K.Befund] = []
 
     def geruest(text: str) -> str:
         return re.sub(r"\d+", "#", K.normtext(text))
 
-    alt: dict = {}
-    for stelle in baseline:
-        alt.setdefault((stelle.seite, geruest(stelle.absatz)), []).append(stelle.absatz)
-        alt.setdefault((None, geruest(stelle.absatz)), []).append(stelle.absatz)
-    baseline_texte = {K.normtext(s.absatz) for s in baseline}
+    def fassungen(liste: list[Stelle]) -> list[tuple[Stelle, str]]:
+        return [(stelle, text) for stelle in liste
+                for text in dict.fromkeys(
+                    [stelle.absatz, *stelle.absatz.split("\n")])]
 
-    for stelle in stellen:
-        if K.normtext(stelle.absatz) in baseline_texte:
-            continue
-        gerippe = geruest(stelle.absatz)
+    def geaenderte_zeilen(liste: list[Stelle],
+                          texte: set[str]) -> list[tuple[Stelle, str]]:
+        return [(stelle, zeile) for stelle in liste
+                if K.normtext(stelle.absatz) not in texte
+                for zeile in stelle.absatz.split("\n")
+                if K.normtext(zeile) not in texte]
+
+    alt: dict = {}
+    for stelle, text in fassungen(baseline):
+        alt.setdefault((stelle.seite, geruest(text)), []).append(text)
+        alt.setdefault((None, geruest(text)), []).append(text)
+    baseline_texte = {K.normtext(text) for _, text in fassungen(baseline)}
+
+    for stelle, zeile in geaenderte_zeilen(stellen, baseline_texte):
+        gerippe = geruest(zeile)
         vorher = alt.get((stelle.seite, gerippe)) or alt.get((None, gerippe))
         if vorher:
             befunde.append(K.Befund(
@@ -1558,22 +1682,20 @@ def gate_wortlaut(stellen: list[Stelle], baseline: list[Stelle]) -> list[K.Befun
             befunde.append(K.Befund(
                 "wortlaut", "warnung", stelle.ort,
                 "Prosaänderung gegenüber dem freigegebenen Stand.",
-                f"{stelle.absatz[:110]!r}. Nach der Freigabe ändert ein "
+                f"{zeile[:110]!r}. Nach der Freigabe ändert ein "
                 "Datenupdate nur Zahlen, Tippfehler und falsche Tatsachen."))
 
     # Gegenrichtung: Das Entfernen eines freigegebenen Absatzes ist ebenfalls
     # eine Prosaänderung und bleibt sonst unbemerkt.
-    jetzt_texte = {K.normtext(s.absatz) for s in stellen}
-    jetzt_geruest = {geruest(s.absatz) for s in stellen}
-    for stelle in baseline:
-        if K.normtext(stelle.absatz) in jetzt_texte:
-            continue
-        if geruest(stelle.absatz) in jetzt_geruest:
+    jetzt_texte = {K.normtext(text) for _, text in fassungen(stellen)}
+    jetzt_geruest = {geruest(text) for _, text in fassungen(stellen)}
+    for stelle, zeile in geaenderte_zeilen(baseline, jetzt_texte):
+        if geruest(zeile) in jetzt_geruest:
             continue
         befunde.append(K.Befund(
             "wortlaut", "warnung", stelle.ort,
             "Absatz gegenüber dem freigegebenen Stand entfernt.",
-            f"{stelle.absatz[:110]!r}. Auch das Streichen freigegebener Aussagen "
+            f"{zeile[:110]!r}. Auch das Streichen freigegebener Aussagen "
             "ist eine Prosaänderung und wird einzeln begründet."))
     return befunde
 

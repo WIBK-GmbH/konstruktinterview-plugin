@@ -124,8 +124,9 @@ nicht, ob dieses Material Wortlautqualität hat. Beides ist zu unterscheiden.
 im Workbook, im Sheet `Info`. Das Sheet `Aussagen` führt bewusst keine
 Perspektivspalte, damit bei vielen Zeilen keine Inkonsistenz entstehen kann. Die
 Registry muss partitionierend sein: jede Kennung genau einmal, Summe der
-Gruppengrößen gleich N. Jeder Gruppenname kommt nur einmal vor, sonst brechen die
-Skripte mit Exit-Code 2 ab. Vor jedem Abschluss eines Standes wird sie gegen den
+Gruppengrößen gleich N. Jeder Gruppenname kommt nur einmal vor, und eine
+`perspektivgruppe` in `personen` widerspricht der Registry nicht, sonst brechen
+die Skripte mit Exit-Code 2 ab. Vor jedem Abschluss eines Standes wird sie gegen den
 Pseudonymschlüssel gegengeprüft; ungeprüft driftet sie.
 
 ## 3. Kodiereinheit bilden

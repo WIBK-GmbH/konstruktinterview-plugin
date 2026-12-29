@@ -455,6 +455,9 @@ Eingabeformat:
 
 `n_personen` muss der Zahl der Einträge in `personen` entsprechen. Weichen beide
 ab, brechen `build_workbook.py` und `aggregate.py --input` mit Exit-Code 2 ab.
+Dasselbe gilt für die Gruppen: `perspektivgruppe` in `personen` ist freiwillig,
+muss aber mit der Zuordnung in `perspektivgruppen` übereinstimmen. Gerechnet
+wird mit `perspektivgruppen`.
 
 `reihenfolge` ist die Position im Gesprächsverlauf und steuert die tertiäre
 Sortierung. `quellenart` ∈ {`transkript`, `mitschrift`, `protokoll`, `diktat`}

@@ -258,6 +258,11 @@ def _pruefe_stichprobe(meta, personen) -> None:
             f"{len(personen)} Einträge. Gleiche beide Angaben ab.")
 
 
+def _gruppenschluessel(name) -> str:
+    """Vergleichsform eines Gruppennamens ohne Groß- und Kleinschreibung."""
+    return " ".join(str(name).split()).casefold()
+
+
 def _pruefe_gruppennamen(namen, ort: str) -> None:
     """Bricht ab, wenn ein Gruppenname doppelt vorkommt.
 
@@ -266,12 +271,37 @@ def _pruefe_gruppennamen(namen, ort: str) -> None:
     """
     gesehen = set()
     for name in namen:
-        schluessel = " ".join(str(name).split()).casefold()
+        schluessel = _gruppenschluessel(name)
         if schluessel in gesehen:
             raise KernFehler(
                 f"Die Perspektivgruppe '{name}' kommt {ort} mehrfach vor. Führe "
                 "die Einträge zusammen oder benenne eine Gruppe um.")
         gesehen.add(schluessel)
+
+
+def _pruefe_gruppenangaben(gruppen, personen) -> None:
+    """Bricht ab, wenn ``personen`` eine andere Gruppe nennt als die Registry.
+
+    ``perspektivgruppe`` ist in ``personen`` freiwillig. Steht sie dort, darf
+    sie der Registry nicht widersprechen: Die Auswertung rechnet mit der
+    Registry und schriebe die Person sonst der falschen Gruppe zu.
+    """
+    registry = {kennung: gruppe["name"]
+                for gruppe in gruppen for kennung in gruppe["kennungen"]}
+    widersprueche = []
+    for person in personen:
+        angabe = person.get("perspektivgruppe")
+        if angabe is None or not str(angabe).strip():
+            continue
+        kennung = person["kennung"]
+        if _gruppenschluessel(angabe) != _gruppenschluessel(registry[kennung]):
+            widersprueche.append(f"{kennung} ('{angabe}' in 'personen', "
+                                 f"'{registry[kennung]}' in 'perspektivgruppen')")
+    if widersprueche:
+        raise KernFehler(
+            "'personen' und 'perspektivgruppen' ordnen Personen verschiedenen "
+            "Gruppen zu: " + "; ".join(widersprueche)
+            + ". Gleiche beide Angaben mit dem Pseudonymschlüssel ab.")
 
 
 def _pruefe_gruppen(gruppen, personen) -> None:
@@ -303,6 +333,7 @@ def _pruefe_gruppen(gruppen, personen) -> None:
         raise KernFehler(
             "Diese Kennungen stehen in der Registry, aber nicht in 'personen': "
             + ", ".join(unbekannt))
+    _pruefe_gruppenangaben(gruppen, personen)
 
 
 DATENTYP_FALLE = (
