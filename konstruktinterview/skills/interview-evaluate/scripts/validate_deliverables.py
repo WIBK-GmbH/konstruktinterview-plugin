@@ -220,7 +220,8 @@ RE_ZUORDNUNG = re.compile(
     rf"(?:\s+(?:auf|in|unter|zu|aus))?\s+(?:(?:die|der|den)\s+)?{KATEGORIEWORT}",
     re.IGNORECASE)
 RE_AUFZAEHLUNG = re.compile(
-    rf"\s*(?:,|und|sowie|oder|/|&)\s*{KATEGORIEWORT}", re.IGNORECASE)
+    rf"\s*(?:\([^()\n]*\)\s*)?(?:,|und|sowie|oder|/|&)\s*{KATEGORIEWORT}",
+    re.IGNORECASE)
 RE_BEREICH = re.compile(rf"\s*(?:bis|–|-)\s*{KATEGORIEWORT}", re.IGNORECASE)
 # „Hauptkategorien 1 und 2“; in „Kategorie 1 und 5 Personen“ zählt die 5 Personen.
 HAUPTNUMMER = r"\d+\b(?![.,]\d)(?!\s+(?:von\s+\d|\w*" \
@@ -228,6 +229,12 @@ HAUPTNUMMER = r"\d+\b(?![.,]\d)(?!\s+(?:von\s+\d|\w*" \
 RE_HAUPTKATEGORIE = re.compile(
     rf"\b(?:Haupt|Ober)?kategorien?\s+({HAUPTNUMMER}"
     rf"(?:\s*(?:,|und|sowie|oder|bis|–|-|/|&)\s*{HAUPTNUMMER})*)", re.IGNORECASE)
+# Unterkategorie im Text, nicht der Anfang eines Datums wie „1.1.2026“
+RE_UNTERKATEGORIE = re.compile(r"(?<!\d\.)\b\d+\.\d{1,2}\b(?!\.\d)")
+# „1. Name“ oder „| 1 | Name“ am Zeilenanfang; der Name entscheidet
+RE_ZEILENNUMMER = re.compile(r"^[^\w\n]*(\d+)(?=\.?[\s|])", re.MULTILINE)
+RE_ZEILENKOPF = re.compile(rf"[\W_]*{KATEGORIEWORT}", re.IGNORECASE)
+RE_GLIEDERUNG = re.compile(r"[\W_]*\d+(?:\.\d{1,2})?\.\s+")
 # Fundorte einer Kategorie im selben Satz wie die Äußerungszahl
 IM_SATZ = ("davor", "dahinter")
 RE_KENNUNG_IM_TEXT = re.compile(r"\bP\d{2}\b")
@@ -645,6 +652,15 @@ def stellen_aus_markdown(pfad: str, artefakt: str = "Bericht") -> list[Stelle]:
 # Kontext aus der Arbeitsmappe
 # ---------------------------------------------------------------------------
 
+def _namensmuster(katsys: list[dict]) -> dict[str, re.Pattern]:
+    """Muster je Unter- und Hauptkategorie für den Namen hinter der Nummer."""
+    namen = {k["nummer"].split(".")[0]: "" for k in katsys}
+    namen.update({k["nummer"]: str(k["bezeichnung"] or "") for k in katsys})
+    return {nummer: re.compile(
+        r"\.?[\s|*_:–-]+" + r"\s+".join(map(re.escape, name.split())) + r"(?!\w)"
+        if name.strip() else r"(?!)", re.IGNORECASE) for nummer, name in namen.items()}
+
+
 def baue_kontext(pfad: str) -> dict:
     """Berechnet alle Sollwerte aus der Arbeitsmappe neu."""
     mappe = K.lade_arbeitsmappe(pfad)
@@ -676,6 +692,7 @@ def baue_kontext(pfad: str) -> dict:
         "pool": pool,
         "kategorien": nummern,
         "bezeichnungen": {k["nummer"]: str(k["bezeichnung"] or "") for k in unter},
+        "namen": _namensmuster(mappe["katsys"]),
         "n": n_personen,
         "einheiten": len(zeilen),
         "ebene1": K.personen_je_kategorie(zeilen, nummern),
@@ -995,28 +1012,59 @@ def _gruppen_bezugsgroesse(stelle: Stelle, absatz: str, treffer, gruppen: dict,
         f"{len(gruppen[andere])} Personen. Prüfe die Zuordnung.")
 
 
-def _genannte_kategorien(text: str, bekannte) -> list[tuple[str, int, int]]:
-    """Unter- und Hauptkategorien im Text mit Anfang und Ende der Nummer.
+def _genannte_kategorien(text: str, namen: dict) -> list[tuple[str, int, int]]:
+    """Unter- und Hauptkategorien im Text mit Anfang und Ende ihrer Nennung.
 
-    „1.1 bis 2.1“ nennt auch die Kategorien dazwischen.
+    Steht der Name hinter der Nummer, gehört er zur Nennung. „1. Name“ am
+    Zeilenanfang nennt die Hauptkategorie nur mit ihrem Namen aus der
+    Arbeitsmappe. „1.1 bis 2.1“ nennt auch die Kategorien dazwischen.
     """
-    haupt = {k.split(".")[0] for k in bekannte}
-    funde = [(t.group(0), *t.span()) for t in RE_KATNUMMER.finditer(text)
-             if t.group(0) in bekannte]
-    funde += [(z.group(0), t.start(1) + z.start(), t.start(1) + z.end())
-              for t in RE_HAUPTKATEGORIE.finditer(text)
-              for z in re.finditer(r"\d+", t.group(1)) if z.group(0) in haupt]
-    funde.sort(key=lambda fund: fund[1])
+    spannen = [t.span() for t in RE_UNTERKATEGORIE.finditer(text)]
+    spannen += [(t.start(1) + z.start(), t.start(1) + z.end())
+                for t in RE_HAUPTKATEGORIE.finditer(text)
+                for z in re.finditer(r"\d+", t.group(1))]
+    spannen += [t.span(1) for t in RE_ZEILENNUMMER.finditer(text)
+                if t.group(1) in namen and namen[t.group(1)].match(text, t.end(1))]
+    funde = []
+    for anfang, ende in sorted(set(spannen)):
+        nummer = text[anfang:ende]
+        if nummer in namen:
+            name = namen[nummer].match(text, ende)
+            funde.append((nummer, anfang, name.end() if name else ende))
     ergebnis = funde[:1]
     for vorher, fund in zip(funde, funde[1:]):
         if RE_BEREICH.fullmatch(text[vorher[2]:fund[1]]):
-            for ebene in (bekannte, haupt):
-                folge = sorted(ebene, key=K.kat_sortkey)
-                if vorher[0] in folge and fund[0] in folge:
-                    ergebnis += [(k, *fund[1:]) for k in folge[
-                        folge.index(vorher[0]) + 1:folge.index(fund[0])]]
+            folge = sorted((k for k in namen if ("." in k) == ("." in fund[0])),
+                           key=K.kat_sortkey)
+            if vorher[0] in folge:
+                ergebnis += [(k, *fund[1:]) for k in folge[
+                    folge.index(vorher[0]) + 1:folge.index(fund[0])]]
         ergebnis.append(fund)
     return ergebnis
+
+
+def _genaueste(funde: list) -> list[str]:
+    """Nummern ohne Dopplung und ohne die Hauptkategorie einer genannten Unterkategorie.
+
+    „In Kategorie 1 hat 1.1 9 Äußerungen“ meint nur die Unterkategorie.
+    """
+    genannt = list(dict.fromkeys(fund[0] for fund in funde))
+    return [k for k in genannt if not any(a.startswith(f"{k}.") for a in genannt)]
+
+
+def _kategorien_am_anfang(text: str, namen: dict) -> list[str]:
+    """Kategorien, mit denen ein Text beginnt: „1.1 Name“ oder „1.1 und 1.2“."""
+    funde = _genannte_kategorien(text, namen)
+    if not funde or not RE_ZEILENKOPF.fullmatch(text[:funde[0][1]]):
+        return []
+    ergebnis = funde[:1]
+    for vorher, fund in zip(funde, funde[1:]):
+        luecke = text[vorher[2]:fund[1]]
+        if vorher[1] != fund[1] and not RE_BEREICH.fullmatch(luecke) \
+                and not RE_AUFZAEHLUNG.fullmatch(luecke):
+            break
+        ergebnis.append(fund)
+    return _genaueste(ergebnis)
 
 
 def _aufzaehlung(text: str, funde: list) -> list:
@@ -1034,7 +1082,7 @@ def _aufzaehlung(text: str, funde: list) -> list:
 
 
 def _kategorien_im_satz(satz: str, position: int,
-                        bekannte) -> tuple[list, str, str]:
+                        namen: dict) -> tuple[list, str, str]:
     """Kategorien der Äußerungszahl an ``position``.
 
     Rückgabe: Kategorien, ihre Stellung zur Zahl (``davor`` oder ``dahinter``)
@@ -1051,8 +1099,8 @@ def _kategorien_im_satz(satz: str, position: int,
     for i, (anfang, ende) in enumerate(zahlen):
         naechste = zahlen[i + 1][0] if i + 1 < len(zahlen) else len(satz)
         davor, danach = satz[frei:anfang], satz[ende:naechste]
-        vorn = _genannte_kategorien(davor, bekannte)
-        hinten = _aufzaehlung(danach, _genannte_kategorien(danach, bekannte))
+        vorn = _genannte_kategorien(davor, namen)
+        hinten = _aufzaehlung(danach, _genannte_kategorien(danach, namen))
         frei = ende
         direkt = hinten and RE_DIREKT_DAHINTER.fullmatch(danach[:hinten[0][1]]) \
             and not any(fund[0].startswith(f"{hinten[0][0]}.") for fund in vorn)
@@ -1064,40 +1112,46 @@ def _kategorien_im_satz(satz: str, position: int,
         if anfang == position:
             break
     funde, stellung, zwischen = ergebnis
-    genannt = list(dict.fromkeys(fund[0] for fund in funde))
-    # „In Kategorie 1 hat 1.1 9 Äußerungen“ meint nur die Unterkategorie.
-    return [k for k in genannt if not any(
-        a.startswith(f"{k}.") for a in genannt)], stellung, zwischen
+    return _genaueste(funde), stellung, zwischen
 
 
 def _bezug_der_einheitenzahl(stelle: Stelle, absatz: str, treffer,
-                             bekannte) -> tuple[list[str], str, str]:
+                             namen: dict) -> tuple[list[str], str, str]:
     """Kategorien, die eine Äußerungszahl beschreibt.
 
     Rückgabe: Kategorien, Fundort (``davor`` und ``dahinter`` im selben Satz,
     ``zeile``, ``titel`` oder leer) und bei einem Fund im Satz der Text zwischen
-    Kategorie und Zahl. Ohne Kategorie im Satz gilt die nächste Zeile darüber, die mit einer Nummer beginnt, sonst der
-    Titel.
+    Kategorie und Zahl. Ohne Kategorie im Satz gilt die nächste Zeile darüber,
+    die mit einer Kategorie beginnt, sonst der Titel.
     """
     zeile, davor, danach = _satzkontext(absatz, treffer)
     anfang = absatz.rfind("\n", 0, treffer.start()) + 1
-    vorn = RE_SATZENDE.split(absatz[anfang:treffer.start()])[-1]
+    vorn = absatz[anfang:treffer.start()]
+    # Der Punkt in „1. Name“ beendet keinen Satz.
+    gliederung = RE_GLIEDERUNG.match(vorn)
+    saetze = RE_SATZENDE.split(vorn[gliederung.end() if gliederung else 0:])
+    if len(saetze) > 1:
+        vorn = saetze[-1]
     hinten = RE_SATZENDE.split(absatz[treffer.end():anfang + len(zeile)])[0]
     vorn = f"{davor}\n{vorn}"
     kategorien, stellung, zwischen = _kategorien_im_satz(
-        f"{vorn}{treffer.group(0)}{hinten}\n{danach}", len(vorn), bekannte)
+        f"{vorn}{treffer.group(0)}{hinten}\n{danach}", len(vorn), namen)
     if kategorien:
         return kategorien, stellung, zwischen
-    for frueher in reversed(stelle.davor + absatz[:anfang].splitlines()):
-        kopf = RE_KATZEILE.match(frueher)
-        if kopf and kopf.group(1) in bekannte:
-            return [kopf.group(1)], "zeile", ""
-    im_titel = {f[0] for f in _genannte_kategorien(stelle.titel, bekannte)}
-    return (list(im_titel), "titel", "") if len(im_titel) == 1 else ([], "", "")
+    zeilen = stelle.davor + absatz[:anfang].splitlines()
+    for i in reversed(range(len(zeilen))):
+        # Nummer und Name können in zwei Tabellenzellen stehen.
+        kategorien = _kategorien_am_anfang("\n".join(zeilen[i:i + 2]), namen)
+        if kategorien:
+            return kategorien, "zeile", ""
+    kategorien = _genaueste(_genannte_kategorien(stelle.titel, namen))
+    if len(kategorien) != 1:
+        kategorien = _kategorien_am_anfang(stelle.titel, namen)
+    return kategorien, "titel" if kategorien else "", ""
 
 
 def _rolle_der_gesamtzahl(vorspann: str, dahinter: str, fundort: str,
-                          zwischen: str, kategorien: list[str], bekannte) -> str:
+                          zwischen: str, kategorien: list[str], namen: dict) -> str:
     """Sagt, worauf sich eine Zahl bezieht, die der Gesamtzahl entspricht.
 
     ``gesamt``: Der Satz nennt sie als Gesamtzahl („ein Drittel der 32
@@ -1112,7 +1166,7 @@ def _rolle_der_gesamtzahl(vorspann: str, dahinter: str, fundort: str,
     direkt = fundort == "dahinter" and RE_DIREKT_DAHINTER.fullmatch(zwischen)
     if fundort == "dahinter" and not direkt and any(
             fund[0] not in kategorien
-            for fund in _genannte_kategorien(dahinter, bekannte)):
+            for fund in _genannte_kategorien(dahinter, namen)):
         return "gesamt" if wort else "unklar"
     zugeordnet = bool(direkt) or fundort == "davor"
     if not wort:
@@ -1132,9 +1186,9 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
     gesamt = kontext["einheiten"]
     zahl = int(treffer.group(1).replace(".", ""))
     gefunden = " ".join(treffer.group(0).split())
-    bekannte = set(kontext["kategorien"])
+    namen = kontext["namen"]
     kategorien, fundort, zwischen = _bezug_der_einheitenzahl(
-        stelle, absatz, treffer, bekannte)
+        stelle, absatz, treffer, namen)
 
     def befund(schwere, text, detail=""):
         return K.Befund("zaehl", schwere, stelle.ort, text, detail)
@@ -1148,7 +1202,7 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
     je_kategorie = [sum(werte["gesamt"] for nummer, werte in kontext["ebene2"].items()
                         if f"{nummer}.".startswith(f"{kategorie}."))
                     for kategorie in kategorien]
-    namen = ", ".join(kategorien)
+    aufzaehlung = ", ".join(kategorien)
     vorspann = absatz[:treffer.start()]
     grenze = r"[,;\n]|\.(?!\d)"
     teilsatz = re.split(grenze, vorspann)[-1] \
@@ -1168,19 +1222,19 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
     elif zahl == gesamt and zahl not in soll:
         rolle = _rolle_der_gesamtzahl(
             vorspann, RE_SATZENDE.split(absatz[treffer.end():])[0], fundort,
-            zwischen, kategorien, bekannte)
+            zwischen, kategorien, namen)
         if rolle == "gesamt":
             return None
         if rolle == "unklar":
             return None if "gesamt" in teilsatz.casefold() else befund(
                 "warnung",
                 f"{gefunden!r} ist die Gesamtzahl, steht aber bei Kategorie "
-                f"{namen} ({soll_text}).",
+                f"{aufzaehlung} ({soll_text}).",
                 "Kennzeichne die Gesamtzahl, etwa mit „insgesamt“.")
     if zahl not in soll:
         return befund(
             "fehler", f"Die genannte Zahl {gefunden!r} passt nicht zu Kategorie "
-                      f"{namen} ({soll_text}).",
+                      f"{aufzaehlung} ({soll_text}).",
             "Gilt die Zahl für jede Kategorie einzeln, schreibe „je "
             f"{gefunden}“." if zahl in je_kategorie and len(kategorien) > 1
             and not einzeln else
@@ -1299,7 +1353,7 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
             einheiten = RE_EINHEITEN.match(absatz, treffer.start(2))
             if einheiten and n == kontext["einheiten"] and \
                     _bezug_der_einheitenzahl(stelle, absatz, einheiten,
-                                             bekannte)[1] in IM_SATZ:
+                                             kontext["namen"])[1] in IM_SATZ:
                 # „9 von 32 Äußerungen in 1.1“ prüft _pruefe_einheitenzahl.
                 continue
             if n != n_personen:

@@ -172,11 +172,12 @@ und nennt die Folie mehrere Unterkategorien, meldet das Gate eine Warnung: Die
 Zahl passt zu einer der Kategorien, die Zuordnung ist nicht geprüft.
 
 **Zuordnung der Äußerungszahl.** Das Gate erkennt eine Kategorie an ihrer Nummer,
-nicht am Namen. Nennt der Satz oder die Tabellenzeile die Nummer einer
-Unter- oder Hauptkategorie, vergleicht das Gate die Zahl mit den Äußerungen
-dieser Kategorie. Steht dort keine, gilt wie bei der Zählzeile die nächste Zeile
-darüber, die mit einer Nummer beginnt, danach der Titel. Ohne Kategorie gilt die
-Gesamtzahl. Nennt der Satz mehrere Kategorien, gilt ihre Summe; mit „je“ oder
+nicht am Namen allein: eine Unterkategorie an „1.1“, eine Hauptkategorie an
+„Hauptkategorie 1“ oder, am Zeilenanfang, an „1.“ mit dem Namen aus der
+Arbeitsmappe. Nennt der Satz oder die Tabellenzeile eine Kategorie, vergleicht
+das Gate die Zahl mit den Äußerungen dieser Kategorie. Steht dort keine, gilt wie
+bei der Zählzeile die nächste Zeile darüber, die mit einer Kategorie beginnt,
+danach der Titel. Ohne Kategorie gilt die Gesamtzahl. Nennt der Satz mehrere Kategorien, gilt ihre Summe; mit „je“ oder
 „jeweils“ gilt die Zahl für jede Kategorie einzeln.
 
 | Beispiel (32 Äußerungen, davon neun in 1.1) | Ergebnis |
