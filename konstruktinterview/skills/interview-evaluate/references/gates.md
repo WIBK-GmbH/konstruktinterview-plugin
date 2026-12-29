@@ -50,7 +50,7 @@ Codierung. Genau dort, im Schritt vom Codieren zum Berichten, entsteht Zitatdrif
 |---|---|---|
 | `VERIFIED` | zeichengleich in einer `*`-markierten Zeile gefunden | in Ordnung |
 | `SMOOTHING_OK` | Abweichung ohne Substitution | zulässig, Konsequenz je nach Art der Abweichung, siehe unten |
-| `DRIFT` | im Zitat steht ein inhaltstragendes Wort, das in der Ursprungszeile fehlt: ein Begriff wurde substituiert, paraphrasiert oder harmonisiert | zurück an die Codierung, Originalbegriff wiederherstellen |
+| `DRIFT` | im Zitat steht ein inhaltstragendes Wort, das in der Ursprungszeile fehlt: ein Begriff wurde substituiert, paraphrasiert oder harmonisiert. Ebenso: umgestellte oder ergänzte Wörter und eine ohne `…` weggelassene Verneinung | zurück an die Codierung, Wortlaut der Ursprungszeile wiederherstellen |
 | `NOT_FOUND` | keine Ursprungszeile zuordenbar | Zitat aus dem Dokument entfernen und protokollieren |
 
 Der Abgleich läuft als Fuzzy-Match mit Ähnlichkeitswert. Die Grenze zwischen
@@ -60,6 +60,18 @@ oder eine Ein-Wort-Substitution sein, die den Sinn dreht. Enthält das Zitat ein
 inhaltstragendes Wort, das in der Ursprungszeile nicht vorkommt, ist es `DRIFT`.
 Reine Tilgungen bleiben `SMOOTHING_OK`. Inhalte in eckigen Klammern zählen dabei
 nicht als neue Wörter, sie sind erlaubte Redaktion.
+
+Eine Tilgung lässt Wörter weg und behält die übrige Wortfolge. Umgestellte oder
+ergänzte Wörter sind deshalb `DRIFT`, auch wenn alle Begriffe in der
+Ursprungszeile stehen: „Die Leitung informiert die Belegschaft“ und „Die
+Belegschaft informiert die Leitung“ haben dieselben Wörter. Fällt eine
+Verneinung weg („nicht“, „kein“, „nie“), kehrt sich die Aussage um. Das ist
+`DRIFT`, solange an dieser Stelle kein `…` steht.
+
+Das Gate prüft Zitate jeder Länge. Gehört ein typografisches
+Anführungszeichen zu keinem erkannten Zitat, etwa weil das Gegenstück fehlt,
+meldet das Gate einen blockierenden Fehler, denn der Text dahinter bliebe
+ungeprüft.
 
 **Zwei Arten von `SMOOTHING_OK`, mit verschiedener Konsequenz:**
 
@@ -388,6 +400,7 @@ python3 scripts/validate_deliverables.py \
 Ausgabe: je Gate eine Tabelle mit Fundstelle, Status und Ähnlichkeitswert, dazu
 die Kennzahlentabelle als Prüfprotokoll. Exit-Code ungleich null, sobald ein
 blockierender Verstoß vorliegt (`NOT_FOUND`, `DRIFT`, Zitat-Splicing,
+Anführungszeichen ohne zugehöriges Zitat,
 Denylist-Treffer, Zahlenabweichung, Zählzeile außerhalb `max(a,b,c,d) ≤ X ≤ N`,
 Registry gegen Pseudonymschlüssel). Kandidatenlisten des Anonymisierungs-Lints
 und Kongruenz-Treffer sind Warnungen zur menschlichen Entscheidung, kein Abbruch.
