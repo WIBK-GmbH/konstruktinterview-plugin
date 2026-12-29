@@ -348,7 +348,8 @@ RE_KENNUNG_IM_TEXT = re.compile(r"\bP\d{2}\b")
 # neben einem Zitat, nicht „Interview 45 Minuten“, „Interview 12. März“ und „von
 # den Befragten 3 von 6“
 RE_PERSONENANGABE = re.compile(
-    r"\bP[ .-]?\d{2}\b|\b\d{1,2}\. ?Interview\b"
+    r"\bP(?:\d|[ .-]?\d{2,3})\b"
+    r"|\b\d{1,3}\. ?(?:Interview|Gespräch|Person|Befragte[rn]?|Teilnehmer(?:in)?)\b"
     r"|\b(?!Befragten \d+ von\b)(?:Interview(?:nummer|te[rn]?)?|Gespräch|Person"
     r"|Befragte[rn]?|(?:Teilnehmer|(?:Interview|Gesprächs)partner)(?:in)?)"
     r"[ -]?(?:(?:Nr\.|Nummer|#) ?)?"
@@ -2456,13 +2457,19 @@ def _gruppenmuster(gruppen: dict) -> list[tuple[re.Pattern, str]]:
             for name, gruppe in sorted(namen.items(), key=lambda e: -len(e[0]))]
 
 
+def _ohne_hervorhebung(text: str) -> str:
+    """Entfernt die Unterstriche in „_P01_“, nicht die in Dateinamen."""
+    return re.sub(r"(?<![^\W_])_+|_+(?![^\W_])", " ", K.normtext(text))
+
+
 def _personenangaben(text: str, n: int) -> list[str]:
     """Personenkennungen und Interviewnummern im Text.
 
     „P01 bis P14“ nennt keine einzelne Person, wenn es alle Befragten umfasst.
     """
     text = RE_PERSONENBEREICH.sub(
-        lambda t: " " if int(t[2]) - int(t[1]) + 1 >= n else t[0], K.normtext(text))
+        lambda t: " " if int(t[2]) - int(t[1]) + 1 >= n else t[0],
+        _ohne_hervorhebung(text))
     return list(dict.fromkeys(t[0] for t in RE_PERSONENANGABE.finditer(text)))
 
 
@@ -2472,7 +2479,7 @@ def _herkunft(text: str, muster, n: int) -> tuple[list[str], bool]:
     „aus der Fertigung“ und „Fertigung, P01“ geben nur die Herkunft an, „Die
     Fertigung trägt den Umzug“ sagt mehr.
     """
-    rest = K.normtext(text)
+    rest = _ohne_hervorhebung(text)
     personen = _personenangaben(rest, n)
     for person in personen:
         rest = rest.replace(person, " ")
@@ -2568,12 +2575,15 @@ def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
         """Ersetzt Kategorien, Nummerierung und Personenzahl durch Leerzeichen.
 
         Es bleiben gleich viele Zeichen, damit die Grenzen der Zitate stimmen.
+        „3. Interview“ ist keine Nummerierung.
         """
         for _, anfang, ende in _genannte_kategorien(text, kontext["namen"]):
             text = text[:anfang] + " " * (ende - anfang) + text[ende:]
         text = RE_PERSONENZAHL.sub(lambda t: re.sub(r"[^\s(\[]", " ", t[0]), text)
-        return re.sub(r"(?m)^((?:[^\S\n]|[>|#*_•+–-])*)(\d+(?:\.\d+)*[.)]?)(?=\s)",
-                      lambda t: t[1] + " " * len(t[2]), text)
+        return re.sub(
+            r"(?m)^((?:[^\S\n]|[>|#*_•+–-])*)(\d+(?:\.\d+)*[.)]?)(?=\s)",
+            lambda t: t[0] if RE_PERSONENANGABE.match(text, t.start(2))
+            else t[1] + " " * len(t[2]), text)
 
     seiten = {stelle.seite for stelle in stellen
               if stelle.seite and spannen(stelle.absatz)}
