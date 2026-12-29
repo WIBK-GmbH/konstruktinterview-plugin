@@ -181,7 +181,8 @@ danach der Titel. Ohne Kategorie gilt die Gesamtzahl. Nennt der Satz mehrere
 Kategorien als Aufzählung, gilt ihre Summe („1.1, 1.2 und 2.1 umfassen …“). Bei
 „je 9 Äußerungen“, „jeweils“, „pro Kategorie“ oder „jede der Kategorien 1.1, 1.2
 und 2.1“ gilt die Zahl für jede Kategorie einzeln. Bilden die Kategorien keine
-Aufzählung, gilt die nächste vor der Zahl. Lässt der Satz eine zweite Zuordnung zu,
+Aufzählung, gilt die nächste vor der Zahl. Eine Kategorie in einem eigenen
+Teilsatz hinter der Zahl gilt nicht. Lässt der Satz eine zweite Zuordnung zu,
 etwa „1.1 ist größer als 1.2 und umfasst 9 Äußerungen“, meldet das Gate eine
 Warnung: Nenne Zahl und Kategorie dann in einem eigenen Satz.
 
@@ -191,6 +192,7 @@ Warnung: Nenne Zahl und Kategorie dann in einem eigenen Satz.
 | „In Kategorie 1.1 wurden 32 Äußerungen codiert.“ | Fehler |
 | „Auf 1.1 entfallen 9 von 32 Äußerungen.“ | wie das erste Beispiel |
 | „Kategorie 1.1 ist die größte, insgesamt liegen 32 Äußerungen vor.“ | in Ordnung |
+| „Insgesamt wurden 9 Äußerungen erhoben und 1.1 war besonders häufig.“ | Fehler: Die Gesamtzahl ist 32 |
 | „Die 32 Äußerungen in 1.1 zeigen …“ | Fehler: Der Satz schreibt der Kategorie die Gesamtzahl zu |
 | „Ein Drittel der 32 Äußerungen entfällt auf 1.1.“ | in Ordnung |
 | „32 Äußerungen“ unter der Überschrift „1.1 …“ | Warnung: Kennzeichne die Gesamtzahl, etwa mit „insgesamt“ |
