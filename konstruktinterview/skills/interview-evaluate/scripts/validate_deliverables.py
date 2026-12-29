@@ -206,10 +206,25 @@ RE_VOR_GESAMTZAHL = re.compile(
 RE_ANZAHL_VON = re.compile(
     r"\b(?:besteh\w+|(?:An)?zahl|Summe|Umfang|Menge)\s+(?:von|aus)\s+"
     r"(?:(?:den|insgesamt)\s+)*$", re.IGNORECASE)
-# Wort, das eine Zahl auf jede genannte Kategorie einzeln bezieht
-RE_JE_KATEGORIE = re.compile(r"\b(?:je|jeweils|pro|jede[rns]?|sowohl)\b", re.IGNORECASE)
-RE_JE_AM_ENDE = re.compile(r"\b(?:je|jeweils)\s+$", re.IGNORECASE)
 KATEGORIEWORT = r"(?:(?:Unter|Haupt|Ober)?kategorien?\s+)?"
+# Wort, das eine Zahl auf jede genannte Kategorie einzeln bezieht: „je 9“,
+# „jeweils“, „pro Kategorie“, „jede der Kategorien“, „sowohl in 1.1 als auch“.
+# „pro Welle“, „je Person“ und „jede befragte Person“ teilen anders auf. Im
+# geprüften Text steht „¤“ für die Zahl und „§“ für eine Kategorie.
+RE_JE_KATEGORIE = re.compile(
+    r"\b(?:(?i:je)(?!\s+nach\b)(?:\s+[a-zäöüß.]+){0,2}\s+¤"
+    r"|(?i:jeweils)\b(?!\s+(?:\d|[A-ZÄÖÜ]))"
+    r"|(?i:je|pro)\s+(?:[a-zäöüß]+\s+)?(?i:(?:unter|haupt|ober)?kategorie)"
+    r"|(?i:jede[rns]?)\b(?!(?:\s+(?:der|dieser|von|zwei|drei|vier|fünf"
+    r"|[a-zäöüß]+e[mnrs]?))*\s+(?!(?:Unter|Haupt|Ober)?[Kk]ategorie)[A-ZÄÖÜ])"
+    rf"|(?i:sowohl(?:\s+(?:auf|in|bei|unter|zu|für|aus))?"
+    rf"(?:\s+(?:die|der|den))?\s+{KATEGORIEWORT}§))")
+RE_JE_AM_ENDE = re.compile(r"\b(?:je|jeweils)\s+$", re.IGNORECASE)
+# „9 Äußerungen entfallen auf 1.1 und auf 1.2 entfallen 7“: Text zwischen einer
+# Kategorie und der nächsten Zahl, zu der sie gehört
+RE_VOR_ZAHL = re.compile(
+    r"\s*(?::|mit|sind\s+es|[a-zäöüß]+(?:en|t))?\s*(?:(?:je|jeweils)\s+)?")
+RE_ZUSAMMEN = re.compile(r"\b(?:zusammen|gemeinsam|beide)\b", re.IGNORECASE)
 # „9 Äußerungen auf 1.1“: Text zwischen der Zahl und der Kategorie dahinter
 RE_DIREKT_DAHINTER = re.compile(
     rf"\s*(?:auf|in|bei|unter|zu|für)\s+(?:(?:die|der|den)\s+)?{KATEGORIEWORT}",
@@ -221,8 +236,10 @@ RE_ZUORDNUNG = re.compile(
     rf"(?:\s+(?:auf|in|unter|zu|aus))?\s+(?:(?:die|der|den)\s+)?{KATEGORIEWORT}",
     re.IGNORECASE)
 RE_AUFZAEHLUNG = re.compile(
-    rf"\s*(?:\([^()\n]*\)\s*)?(?:,|und|sowie|oder|/|&)\s*{KATEGORIEWORT}",
-    re.IGNORECASE)
+    r"\s*(?:\([^()\n]*\)\s*)?"
+    r"(?:[,/&+]|,?\s*(?:und(?:\s+auch)?|sowie|oder|plus|(?:als|wie)\s+auch)"
+    r"(?:\s+(?:auf|in|bei|unter|zu|für|aus|von))?(?:\s+(?:die|der|den|dem))?)"
+    rf"\s*{KATEGORIEWORT}", re.IGNORECASE)
 # „1.1 und 1.2, die … gehören, umfassen“: Einschub hinter einer Kategorie
 RE_RELATIVSATZ = re.compile(
     r"\s*,\s*(?:(?:in|bei|zu|unter)\s+)?(?:die|der|denen|deren|welche[rn]?)\b[^,;]*,",
@@ -1057,41 +1074,71 @@ def _genaueste(funde: list) -> list[str]:
     return [k for k in genannt if not any(a.startswith(f"{k}.") for a in genannt)]
 
 
+def _bloecke(text: str, funde: list) -> list[list]:
+    """Teilt Kategorien in Aufzählungen: „1.1, 1.2 und 2.1“ gehört zusammen.
+
+    In „1.1 ist die kleinste, 2.1 umfasst …“ steht jede Kategorie für sich.
+    """
+    ergebnis: list[list] = []
+    for fund in funde:
+        vorher = ergebnis[-1][-1] if ergebnis else None
+        luecke = text[vorher[2]:fund[1]] if vorher else ""
+        if vorher and (vorher[1] == fund[1] or RE_BEREICH.fullmatch(luecke)
+                       or RE_AUFZAEHLUNG.fullmatch(luecke)):
+            ergebnis[-1].append(fund)
+        else:
+            ergebnis.append([fund])
+    return ergebnis
+
+
 def _kategorien_am_anfang(text: str, namen: dict) -> list[str]:
     """Kategorien, mit denen ein Text beginnt: „1.1 Name“ oder „1.1 und 1.2“."""
     funde = _genannte_kategorien(text, namen)
     if not funde or not RE_ZEILENKOPF.fullmatch(text[:funde[0][1]]):
         return []
-    ergebnis = funde[:1]
-    for vorher, fund in zip(funde, funde[1:]):
-        luecke = text[vorher[2]:fund[1]]
-        if vorher[1] != fund[1] and not RE_BEREICH.fullmatch(luecke) \
-                and not RE_AUFZAEHLUNG.fullmatch(luecke):
-            break
-        ergebnis.append(fund)
-    return _genaueste(ergebnis)
+    return _genaueste(_bloecke(text, funde)[0])
 
 
-def _aufzaehlung(text: str, funde: list) -> list:
-    """Kategorien vom ersten Fund an, solange sie eine Aufzählung bilden.
+def _ohne_einschub(text: str, namen: dict) -> str:
+    """Ersetzt Relativsätze hinter einer Kategorie durch Leerzeichen."""
+    for _, _, ende in _genannte_kategorien(text, namen):
+        einschub = RE_RELATIVSATZ.match(text, ende)
+        if einschub:
+            text = text[:ende] + " " * len(einschub.group(0)) + text[einschub.end():]
+    return text
 
-    „1.1, 1.2 und 2.1“ gehört zusammen, „1.1, am seltensten 1.2“ nicht.
+
+def _kategorien_davor(text: str, namen: dict) -> tuple[list, list, bool]:
+    """Kategorien vor einer Äußerungszahl: Aufzählung, übrige Blöcke, eindeutig.
+
+    Es gilt die letzte Aufzählung vor der Zahl. Nennt derselbe Teilsatz weitere
+    Kategorien („1.1 ist größer als 1.2 und umfasst …“), ist sie nicht eindeutig.
     """
-    ergebnis = funde[:1]
-    for vorher, fund in zip(funde, funde[1:]):
-        luecke = text[vorher[2]:fund[1]]
-        if re.search(r"[,;:]", luecke) and not RE_AUFZAEHLUNG.fullmatch(luecke):
-            break
-        ergebnis.append(fund)
-    return ergebnis
+    funde = _genannte_kategorien(text, namen)
+    # „1.1 ist die größte in Kategorie 1 und umfasst …“ meint 1.1.
+    funde = [f for f in funde if not any(
+        g[0].startswith(f"{f[0]}.")
+        and not re.search(r"[,;:]", text[min(f[2], g[2]):max(f[1], g[1])])
+        for g in funde)]
+    bloecke = _bloecke(text, funde)
+    if not bloecke:
+        return [], [], True
+    if len(bloecke) > 1 and len(bloecke[-1]) == 1 \
+            and RE_ZUSAMMEN.search(text[funde[-1][2]:]):
+        return funde, [], True
+    teilsatz = max(text.rfind(z, 0, bloecke[-1][0][1]) for z in ",;:")
+    grenze = max(text.rfind(z, 0, bloecke[-1][0][1]) for z in ";:")
+    andere = [b for b in bloecke[:-1] if b[0][1] > grenze]
+    return bloecke[-1], andere, not any(b[-1][2] > teilsatz for b in andere)
 
 
 def _kategorien_im_satz(satz: str, position: int,
-                        namen: dict) -> tuple[list, str, str]:
+                        namen: dict) -> tuple[list, str, str, list, bool]:
     """Kategorien der Äußerungszahl an ``position``.
 
-    Rückgabe: Kategorien, ihre Stellung zur Zahl (``davor`` oder ``dahinter``)
-    und der Text dazwischen.
+    Rückgabe: Kategorien, ihre Stellung zur Zahl (``davor`` oder ``dahinter``),
+    der Text dazwischen, andere mögliche Kategorien und ob die Zuordnung
+    eindeutig ist.
 
     Die Äußerungszahlen teilen den Satz in Abschnitte. Eine Kategorie mit
     Präposition direkt hinter der Zahl geht vor („9 Äußerungen in 1.1“), dann
@@ -1099,25 +1146,35 @@ def _kategorien_im_satz(satz: str, position: int,
     schon zur vorigen Zahl gehört, zählt für die nächste nicht mehr.
     """
     zahlen = [t.span() for t in RE_EINHEITEN.finditer(satz)]
-    ergebnis: tuple[list, str, str] = ([], "", "")
+    funde, stellung, zwischen, andere, eindeutig = [], "", "", [], True
     frei = 0
     for i, (anfang, ende) in enumerate(zahlen):
         naechste = zahlen[i + 1][0] if i + 1 < len(zahlen) else len(satz)
-        davor, danach = satz[frei:anfang], satz[ende:naechste]
-        vorn = _genannte_kategorien(davor, namen)
-        hinten = _aufzaehlung(danach, _genannte_kategorien(danach, namen))
+        davor, danach = _ohne_einschub(satz[frei:anfang], namen), satz[ende:naechste]
+        vorn, andere, eindeutig = _kategorien_davor(davor, namen)
+        bloecke = _bloecke(danach, _genannte_kategorien(danach, namen))
+        hinten = bloecke[0] if bloecke else []
+        if len(hinten) > 1 and naechste < len(satz) \
+                and RE_VOR_ZAHL.fullmatch(danach[hinten[-1][2]:]):
+            # Die nächste Zahl beginnt bei der letzten eigenen Präposition.
+            hinten = hinten[:max((k for k in range(1, len(hinten)) if re.search(
+                r"\b(?:auf|in|bei|unter|zu|für)\b",
+                danach[hinten[k - 1][2]:hinten[k][1]])), default=len(hinten) - 1)]
         frei = ende
         direkt = hinten and RE_DIREKT_DAHINTER.fullmatch(danach[:hinten[0][1]]) \
             and not any(fund[0].startswith(f"{hinten[0][0]}.") for fund in vorn)
         if hinten and (direkt or not vorn):
-            ergebnis = hinten, "dahinter", danach[:hinten[0][1]]
+            funde, stellung, zwischen = hinten, "dahinter", danach[:hinten[0][1]]
+            andere = bloecke[1:] if naechste == len(satz) else []
+            eindeutig = True
             frei = ende + hinten[-1][2]
         else:
-            ergebnis = vorn, "davor", davor[vorn[-1][2]:] if vorn else ""
+            funde, stellung = vorn, "davor" if vorn else ""
+            zwischen = davor[vorn[-1][2]:] if vorn else ""
         if anfang == position:
             break
-    funde, stellung, zwischen = ergebnis
-    return _genaueste(funde), stellung, zwischen
+    return (_genaueste(funde), stellung, zwischen,
+            [_genaueste(block) for block in andere], eindeutig)
 
 
 def _satz_der_zahl(absatz: str, treffer) -> tuple[str, int]:
@@ -1136,7 +1193,9 @@ def _satz_der_zahl(absatz: str, treffer) -> tuple[str, int]:
 
 
 def _teilsatz(satz: str, position: int, namen: dict) -> str:
-    """Teilsatz der Äußerungszahl an ``position``, ohne die Kategorien selbst.
+    """Teilsatz der Äußerungszahl an ``position``.
+
+    In der Rückgabe steht „¤“ für die Zahl und „§“ für jede Kategorie.
 
     Kommas in einer Aufzählung von Kategorien, in einer Klammer und um einen
     Relativsatz trennen ihn nicht: In „Jede der Kategorien 1.1, 1.2 und 2.1
@@ -1144,10 +1203,11 @@ def _teilsatz(satz: str, position: int, namen: dict) -> str:
     trennt ihn: In „18 Äußerungen in 1.1 und 2.1 und je 7 Äußerungen in 1.2 und
     2.2“ gehört „je“ nur zur 7.
     """
-    def ersetze(muster: str, anfang: int, ende: int) -> None:
+    def ersetze(muster: str, anfang: int, ende: int, zeichen: str = " ") -> None:
         nonlocal satz
         if not anfang <= position < ende:
-            satz = satz[:anfang] + re.sub(muster, " ", satz[anfang:ende]) + satz[ende:]
+            satz = satz[:anfang] + re.sub(muster, zeichen, satz[anfang:ende]) \
+                + satz[ende:]
 
     funde = _genannte_kategorien(satz, namen)
     for klammer in re.finditer(r"\([^()]*\)", satz):
@@ -1159,7 +1219,7 @@ def _teilsatz(satz: str, position: int, namen: dict) -> str:
         einschub = RE_RELATIVSATZ.match(satz, ende)
         if einschub:
             ersetze(r"(?s).", *einschub.span())
-        ersetze(r"(?s).", anfang, ende)
+        ersetze(r"(?s).", anfang, ende, "§")
     davor, danach = satz[:position], satz[position:]
     for zahl in RE_EINHEITEN.finditer(satz):
         if zahl.start() < position:
@@ -1168,33 +1228,33 @@ def _teilsatz(satz: str, position: int, namen: dict) -> str:
             # „je“ direkt vor der nächsten Zahl gehört zu ihr.
             danach = RE_JE_AM_ENDE.sub("", satz[position:zahl.start()])
             break
-    return re.split(r"[,;]", davor)[-1] + re.split(r"[,;]", danach)[0]
+    return re.split(r"[,;]", davor)[-1] + RE_EINHEITEN.sub(
+        "¤", re.split(r"[,;]", danach)[0], count=1)
 
 
 def _bezug_der_einheitenzahl(stelle: Stelle, absatz: str, treffer,
-                             namen: dict) -> tuple[list[str], str, str]:
+                             namen: dict) -> tuple[list, str, str, list, bool]:
     """Kategorien, die eine Äußerungszahl beschreibt.
 
-    Rückgabe: Kategorien, Fundort (``davor`` und ``dahinter`` im selben Satz,
-    ``zeile``, ``titel`` oder leer) und bei einem Fund im Satz der Text zwischen
-    Kategorie und Zahl. Ohne Kategorie im Satz gilt die nächste Zeile darüber,
-    die mit einer Kategorie beginnt, sonst der Titel.
+    Rückgabe wie bei ``_kategorien_im_satz``; der Fundort ist ``davor`` oder
+    ``dahinter`` im selben Satz, ``zeile``, ``titel`` oder leer. Ohne Kategorie
+    im Satz gilt die nächste Zeile darüber, die mit einer Kategorie beginnt,
+    sonst der Titel.
     """
-    kategorien, stellung, zwischen = _kategorien_im_satz(
-        *_satz_der_zahl(absatz, treffer), namen)
-    if kategorien:
-        return kategorien, stellung, zwischen
+    im_satz = _kategorien_im_satz(*_satz_der_zahl(absatz, treffer), namen)
+    if im_satz[0]:
+        return im_satz
     anfang = absatz.rfind("\n", 0, treffer.start()) + 1
     zeilen = stelle.davor + absatz[:anfang].splitlines()
     for i in reversed(range(len(zeilen))):
         # Nummer und Name können in zwei Tabellenzellen stehen.
         kategorien = _kategorien_am_anfang("\n".join(zeilen[i:i + 2]), namen)
         if kategorien:
-            return kategorien, "zeile", ""
+            return kategorien, "zeile", "", [], True
     kategorien = _genaueste(_genannte_kategorien(stelle.titel, namen))
     if len(kategorien) != 1:
         kategorien = _kategorien_am_anfang(stelle.titel, namen)
-    return kategorien, "titel" if kategorien else "", ""
+    return kategorien, "titel" if kategorien else "", "", [], True
 
 
 def _rolle_der_gesamtzahl(vorspann: str, dahinter: str, fundort: str,
@@ -1234,7 +1294,7 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
     zahl = int(treffer.group(1).replace(".", ""))
     gefunden = " ".join(treffer.group(0).split())
     namen = kontext["namen"]
-    kategorien, fundort, zwischen = _bezug_der_einheitenzahl(
+    kategorien, fundort, zwischen, andere, eindeutig = _bezug_der_einheitenzahl(
         stelle, absatz, treffer, namen)
 
     def befund(schwere, text, detail=""):
@@ -1246,13 +1306,17 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
                       f"Zeilenzahl im Sheet Aussagen ({gesamt}).",
             "Zählt sie die Äußerungen einer Kategorie, nenne deren Nummer.")
 
-    je_kategorie = [sum(werte["gesamt"] for nummer, werte in kontext["ebene2"].items()
-                        if f"{nummer}.".startswith(f"{kategorie}."))
-                    for kategorie in kategorien]
+    def anzahl(kategorie: str) -> int:
+        return sum(werte["gesamt"] for nummer, werte in kontext["ebene2"].items()
+                   if f"{nummer}.".startswith(f"{kategorie}."))
+
+    je_kategorie = [anzahl(kategorie) for kategorie in kategorien]
     aufzaehlung = ", ".join(kategorien)
     vorspann = absatz[:treffer.start()]
     teilsatz = _teilsatz(*_satz_der_zahl(absatz, treffer), namen)
-    einzeln = len(kategorien) > 1 and bool(RE_JE_KATEGORIE.search(teilsatz))
+    vor_zahl, _, nach_zahl = teilsatz.partition("¤")
+    einzeln = len(kategorien) > 1 and bool(RE_JE_KATEGORIE.search(
+        f"{RE_ANTEIL.sub('', vor_zahl)}¤{nach_zahl}"))
     if einzeln:
         soll = set(je_kategorie) if len(set(je_kategorie)) == 1 else set()
         soll_text = "je Kategorie " + ", ".join(map(str, je_kategorie)) + " Äußerungen"
@@ -1276,6 +1340,16 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
                 f"{gefunden!r} ist die Gesamtzahl, steht aber bei Kategorie "
                 f"{aufzaehlung} ({soll_text}).",
                 "Kennzeichne die Gesamtzahl, etwa mit „insgesamt“.")
+    alle = sorted(_genaueste([(k,) for block in [*andere, kategorien] for k in block]),
+                  key=K.kat_sortkey)
+    if andere and (zahl in soll and not eindeutig or zahl not in soll and zahl in (
+            sum(map(anzahl, block)) for block in [*andere, alle])):
+        return befund(
+            "warnung", f"Der Satz nennt neben {gefunden!r} mehrere Kategorien "
+                       f"({', '.join(alle)}), die Zuordnung ist unklar.",
+            "Zugeordnet hat das Gate die Zahl zu Kategorie "
+            f"{aufzaehlung} ({soll_text}). Prüfe sie oder nenne Zahl und "
+            "Kategorie in einem eigenen Satz.")
     if zahl not in soll:
         return befund(
             "fehler", f"Die genannte Zahl {gefunden!r} passt nicht zu Kategorie "

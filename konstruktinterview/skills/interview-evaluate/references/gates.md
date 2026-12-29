@@ -178,9 +178,12 @@ Arbeitsmappe. Nennt der Satz oder die Tabellenzeile eine Kategorie, vergleicht
 das Gate die Zahl mit den Äußerungen dieser Kategorie. Steht dort keine, gilt wie
 bei der Zählzeile die nächste Zeile darüber, die mit einer Kategorie beginnt,
 danach der Titel. Ohne Kategorie gilt die Gesamtzahl. Nennt der Satz mehrere
-Kategorien, gilt ihre Summe. Steht „je“, „jeweils“ oder „jede“ im selben Teilsatz
-wie die Zahl, gilt sie für jede Kategorie einzeln, auch bei einer Aufzählung wie
-„Jede der Kategorien 1.1, 1.2 und 2.1 umfasst …“.
+Kategorien als Aufzählung, gilt ihre Summe („1.1, 1.2 und 2.1 umfassen …“). Bei
+„je 9 Äußerungen“, „jeweils“, „pro Kategorie“ oder „jede der Kategorien 1.1, 1.2
+und 2.1“ gilt die Zahl für jede Kategorie einzeln. Bilden die Kategorien keine
+Aufzählung, gilt die nächste vor der Zahl. Lässt der Satz eine zweite Zuordnung zu,
+etwa „1.1 ist größer als 1.2 und umfasst 9 Äußerungen“, meldet das Gate eine
+Warnung: Nenne Zahl und Kategorie dann in einem eigenen Satz.
 
 | Beispiel (32 Äußerungen, davon neun in 1.1) | Ergebnis |
 |---|---|
