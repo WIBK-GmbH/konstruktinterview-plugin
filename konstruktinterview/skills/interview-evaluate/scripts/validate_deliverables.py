@@ -357,7 +357,7 @@ RE_PERSONENANGABE = re.compile(
     r"| ?(?:%|(?:Min|Std|Stunden|Tage|Wochen|Monate|Jahre|Uhr|[Mm]al\b|Seiten|Fragen"
     r"|Prozent|Personen)))(?: von \d+\b)?")
 RE_PERSONENBEREICH = re.compile(
-    r"\b(?:P|(?:Interviews?|Personen) )0*(\d{1,3}) ?(?:bis|[–—-]) ?P?0*(\d{1,3})\b")
+    r"\b(?:P|(?:Interviews?|Personen) )0*(\d{1,3}) ?(?:bis|[–—-]) ?P?0*(\d{1,3})(?!\d)")
 # Personenzahl am Anfang einer Klammer oder Zeile: „(3 von 6)“, „(3 von 6,
 # Fertigung)“ und „3 von 6 Personen“, nicht „3 von 3 aus der Fertigung“
 RE_PERSONENZAHL = re.compile(
@@ -2465,12 +2465,21 @@ def _ohne_hervorhebung(text: str) -> str:
 def _personenangaben(text: str, n: int) -> list[str]:
     """Personenkennungen und Interviewnummern im Text.
 
-    „P01 bis P14“ nennt keine einzelne Person, wenn es alle Befragten umfasst.
+    „P01 bis P14“ nennt keine einzelne Person, wenn es alle Befragten umfasst,
+    und „1. Gespräch mit dem Betriebsrat führen“ ist ein Listenpunkt.
     """
     text = RE_PERSONENBEREICH.sub(
         lambda t: " " if int(t[2]) - int(t[1]) + 1 >= n else t[0],
         _ohne_hervorhebung(text))
-    return list(dict.fromkeys(t[0] for t in RE_PERSONENANGABE.finditer(text)))
+
+    def listenpunkt(treffer):
+        folgt = re.match(r"[^\S\n]+([^\W\d_]+)", text[treffer.end():])
+        return treffer[0][0].isdigit() and folgt \
+            and folgt[1].casefold() not in HERKUNFTSWORT \
+            and not re.search(r"\w", text[:treffer.start()].rpartition("\n")[2])
+
+    return list(dict.fromkeys(t[0] for t in RE_PERSONENANGABE.finditer(text)
+                              if not listenpunkt(t)))
 
 
 def _herkunft(text: str, muster, n: int) -> tuple[list[str], bool]:
@@ -2495,6 +2504,17 @@ def _herkunft(text: str, muster, n: int) -> tuple[list[str], bool]:
 def _hat_text(text: str) -> bool:
     """Prüft, ob außer Satzzeichen und Bewertungsmarkern etwas dasteht."""
     return bool(re.search(r"\w", re.sub(r"\bo\b|_", "", text)))
+
+
+def _spaltenkopf(davor: list[str], zeile: str) -> str:
+    """Kopfzelle der Tabellenspalte, in der der Text hinter ``zeile`` steht."""
+    trenner = max((i for i, z in enumerate(davor)
+                   if "|" in z and RE_MD_TABELLENKOPF.match(z)), default=0)
+    if not trenner or not all("|" in z for z in davor[trenner:]):
+        return ""
+    kopf = davor[trenner - 1].strip().removeprefix("|").split("|")
+    spalte = zeile.lstrip().removeprefix("|").count("|")
+    return kopf[spalte] if spalte < len(kopf) else ""
 
 
 def _angaben_am_zitat(text: str, dahinter: bool) -> list[str]:
@@ -2523,17 +2543,35 @@ def _angaben_am_zitat(text: str, dahinter: bool) -> list[str]:
             *(zeilen[:2] if dahinter else zeilen[-2:])]
 
 
+def _ueberschriften(stellen: list[Stelle]) -> list[list[int]]:
+    """Liefert je Stelle eines Berichts die Überschriften über ihr als Index.
+
+    Eine Überschrift gilt bis zur nächsten derselben oder einer höheren Ebene
+    und steht auch über sich selbst. Für Folien ist die Liste leer.
+    """
+    ketten: list[list[int]] = []
+    kette: list[tuple[int, int]] = []
+    for index, stelle in enumerate(stellen):
+        if stelle.seite or not stelle.titel:
+            kette = []
+        elif RE_MD_UEBERSCHRIFT.match(stelle.absatz):
+            ebene = len(re.match(r"\s*(#+)", stelle.absatz)[1])
+            kette = [e for e in kette if e[0] < ebene] + [(ebene, index)]
+        ketten.append([i for _, i in kette])
+    return ketten
+
+
 def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
                          verborgen: list[tuple[str, str]]) -> list[K.Befund]:
     """Meldet Personen und Perspektivgruppen, die neben einem Zitat stehen.
 
     Der Text innerhalb der Anführungszeichen allein genügt nicht: „…“ (P01) und
-    „…“ (Fertigung) ordnen das Zitat ebenso zu. Eine Personenangabe ist im
-    Ergebnisdokument auf der ganzen Folie ein Fehler. Eine Perspektivgruppe darf
-    der Rahmentext nennen; ein Fehler ist sie nur, wenn die Angabe am Zitat,
-    die Zeile davor oder dahinter oder die Überschrift nichts anderes aussagt.
-    Nennt der Satz am Zitat die Gruppe in anderem Zusammenhang, entscheidet ein
-    Mensch.
+    „…“ (Fertigung) ordnen das Zitat ebenso zu. Eine Personenangabe steht in
+    keinem Ergebnisdokument; auf der Folie und im Abschnitt eines Zitats ist sie
+    ein Fehler, sonst eine Warnung. Eine Perspektivgruppe darf der Rahmentext
+    nennen; ein Fehler ist sie nur, wenn die Angabe am Zitat, die Zeile davor
+    oder dahinter oder eine Überschrift darüber nichts anderes aussagt. Nennt
+    der Satz am Zitat die Gruppe in anderem Zusammenhang, entscheidet ein Mensch.
     """
     n = kontext["n"]
     muster = _gruppenmuster(kontext["registry"] or {})
@@ -2550,6 +2588,9 @@ def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
 
     def melde(ort, seite, text, eindeutig):
         gruppen, nur = _herkunft(text, muster, n)
+        if len(gruppen) > 1 and len(gruppen) == len(kontext["registry"]) \
+                and "|" not in text:
+            return  # Alle Gruppen in einer Aufzählung ordnen das Zitat keiner zu.
         for gruppe in gruppen:
             sicher = nur and eindeutig \
                 and K.normtext(gruppe).casefold() not in mehrdeutig
@@ -2563,13 +2604,11 @@ def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
                  if sicher else "Gibt sie an, von wem das Zitat stammt, entferne "
                  "sie. Fundstelle: ") + " ".join(text.split())[:80]))
 
-    def melde_person(stelle, text, wo):
-        # Auf einer Folie meldet die Schleife unten jede Personenangabe.
-        if not stelle.seite and _personenangaben(text, n):
-            befunde.append(K.Befund(
-                "zitat", "fehler", stelle.ort,
-                f"Die {wo} dem Zitat nennt die Person, von der es stammt.",
-                "Entferne die Angabe: " + " ".join(text.split())[:80]))
+    def melde_beginn(stelle, text):
+        """Warnt bei „Fertigung – Arbeitsbedingungen“ in der Zeile am Zitat."""
+        for teil in re.split(r"[:|–—]| - ", text):
+            if _herkunft(teil, muster, n)[1]:
+                melde(stelle.ort, stelle.seite, teil, False)
 
     def ohne_beiwerk(text):
         """Ersetzt Kategorien, Nummerierung und Personenzahl durch Leerzeichen.
@@ -2585,21 +2624,33 @@ def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
             lambda t: t[0] if RE_PERSONENANGABE.match(text, t.start(2))
             else t[1] + " " * len(t[2]), text)
 
-    seiten = {stelle.seite for stelle in stellen
-              if stelle.seite and spannen(stelle.absatz)}
-    for stelle in stellen:
+    ketten = _ueberschriften(stellen)
+    seiten = set()
+    # Überschriften, unter denen ein Zitat steht, und die Abschnitte der Zitate
+    mit_zitat: set[int] = set()
+    abschnitte: set[int | None] = set()
+    for stelle, kette in zip(stellen, ketten):
+        if spannen(stelle.absatz):
+            if stelle.seite:
+                seiten.add(stelle.seite)
+            else:
+                mit_zitat.update(kette)
+                abschnitte.add(kette[-1] if kette else None)
+    for index, (stelle, kette) in enumerate(zip(stellen, ketten)):
         zitate = spannen(stelle.absatz)
         aussen = ohne_zitate(stelle.absatz, ZITAT_MINDESTLAENGE)
         # Ein kurzer Text in Anführungszeichen kann Begriff oder Zitat sein.
         kurz = not zitate and bool(zitatspannen(stelle.absatz))
-        for person in _personenangaben(aussen, n) if zitate or kurz or stelle.seite \
-                else ():
-            am_zitat = zitate or stelle.seite in seiten
+        am_zitat = stelle.seite in seiten if stelle.seite \
+            else index in mit_zitat if index in kette \
+            else (kette[-1] if kette else None) in abschnitte
+        for person in _personenangaben(aussen, n):
             befunde.append(K.Befund(
                 "zitat", "fehler" if am_zitat else "warnung", stelle.ort,
                 (f"Neben dem Zitat steht die Personenangabe {person!r}."
                  if zitate or kurz
-                 else f"Die Folie nennt die Personenangabe {person!r}"
+                 else f"{'Die Folie' if stelle.seite else 'Der Abschnitt'} nennt "
+                 f"die Personenangabe {person!r}"
                  + (" und ein Zitat." if am_zitat else ".")),
                 "Zitate und Befunde stehen im Ergebnisdokument ohne Personenkennung "
                 "und Interviewnummer. Entferne die Angabe."))
@@ -2608,21 +2659,24 @@ def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
         vorige = spannen(davor)
         davor = ohne_beiwerk(ohne_zitate(davor, ZITAT_MINDESTLAENGE))
         if not zitate:
-            if not vorige or not _herkunft(aussen, muster, n)[1]:
+            if not vorige:
                 continue
             dahinter, _, weiter = davor[vorige[-1][1]:].partition("\n")
-            if not _hat_text(weiter):
+            if not _hat_text(weiter) and not _herkunft(aussen, muster, n)[1]:
+                melde_beginn(stelle, aussen)
+            elif not _hat_text(weiter):
                 # „**Fertigung**“ und „Fertigung:“ leiten eher den nächsten Teil
                 # ein; weiterer Text hinter dem Zitat trennt die Angabe davon.
                 kopf = re.fullmatch(r"\s*(\*\*|__).*\1:?\s*|.*:\s*", aussen, re.DOTALL)
                 melde(stelle.ort, stelle.seite, aussen, not kopf and not _hat_text(
                     re.sub(r"[(\[][^()\[\]]*[)\]]", " ", dahinter)))
-                melde_person(stelle, aussen, "Zeile hinter")
             continue
-        titel = ohne_beiwerk(stelle.titel)
-        if _herkunft(titel, muster, n)[1]:
-            melde(stelle.ort, stelle.seite, titel, True)
-            melde_person(stelle, titel, "Überschrift über")
+        for titel in [stellen[i].absatz for i in kette] or [stelle.titel]:
+            titel = ohne_beiwerk(titel)
+            if _herkunft(titel, muster, n)[1]:
+                melde(stelle.ort, stelle.seite, titel, True)
+            else:
+                melde_beginn(stelle, titel)
         grenzen = [0, *(g for spanne in zitate for g in spanne), len(aussen)]
         for index in range(0, len(grenzen), 2):
             zwischen = aussen[grenzen[index]:grenzen[index + 1]]
@@ -2632,6 +2686,10 @@ def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
                 satz, *teile = _angaben_am_zitat(zwischen, dahinter) or [""]
                 for teil in (*(t for t in teile if _herkunft(t, muster, n)[1]), satz):
                     melde(stelle.ort, stelle.seite, teil, True)
+        for anfang, _ in zitate if "|" in aussen else ():
+            kopf = _spaltenkopf(stelle.davor, aussen[:anfang])
+            if _herkunft(kopf, muster, n)[1]:
+                melde(stelle.ort, stelle.seite, kopf, True)
         if not _hat_text(aussen[:zitate[0][0]]):
             # Die Zeile über dem Zitat: „Fertigung“ oder „Die Fertigung sagt:“
             zeilen = list(davor)
@@ -2641,13 +2699,15 @@ def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
                           if "\0" not in z and _hat_text(z)), "")
             if zeile.rstrip(" *_").endswith(":") or _herkunft(zeile, muster, n)[1]:
                 melde(stelle.ort, stelle.seite, zeile, True)
-                if zeile.strip() != titel.strip():
-                    melde_person(stelle, zeile, "Zeile über")
-    # Eigene Textfelder neben dem Zitat: Ob das Feld zum Zitat gehört, zeigt erst
-    # die Folie.
+            else:
+                melde_beginn(stelle, zeile)
+    # Weitere Zeilen und Textfelder neben dem Zitat: Ob sie zum Zitat gehören,
+    # zeigt erst die Folie.
     for stelle in stellen:
-        if stelle.seite in seiten and stelle.form_text.strip() == stelle.absatz.strip():
-            text = ohne_beiwerk(stelle.absatz)
+        if stelle.seite not in seiten or spannen(stelle.absatz):
+            continue
+        for text in (stelle.absatz, *stelle.absatz.splitlines()):
+            text = ohne_beiwerk(text)
             gruppen, nur = _herkunft(text, muster, n)
             if nur and not all((stelle.seite, g) in gemeldet for g in gruppen):
                 melde(stelle.ort, stelle.seite, text, False)
