@@ -108,7 +108,8 @@ BEISPIELE
 AUSGABE
   Die .xlsx, auf stdout die berechnete Auszählung als Markdown-Tabelle und der
   Validierungsbericht. Exit-Code 1 bei blockierenden Verstößen, 2 bei
-  Bedien- oder Dateifehlern, 0 sonst (Warnungen erlauben den Abschluss).
+  Bedien- oder Dateifehlern und bei Mängeln der JSON-Codiertabelle, etwa
+  doppelten Äußerungstexten, 0 sonst (Warnungen erlauben den Abschluss).
 """
 
 ANKER_TEXT = {

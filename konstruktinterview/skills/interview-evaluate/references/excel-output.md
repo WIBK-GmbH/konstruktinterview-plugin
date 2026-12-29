@@ -93,7 +93,8 @@ Beim **Lesen** einer Arbeitsmappe gilt dasselbe: Steht eine Kategoriennummer in
 einer Änderung von Hand, brechen `aggregate.py --workbook` und
 `validate_deliverables.py` mit Exit-Code 2 ab und nennen die Zellen.
 `aggregate.py --workbook` bricht außerdem ab, wenn eine Zeile aus der Zählung
-fiele, etwa wegen einer Kategorie, die im Kategoriensystem fehlt.
+fiele, etwa wegen einer Kategorie, die im Kategoriensystem fehlt, oder wenn ein
+Äußerungstext mehrfach vorkommt und deshalb mehrfach zählte.
 
 **Vollständigkeit ist erzwungen.** In A, B, C und E darf keine Zelle leer sein.
 D ist die einzige optionale Spalte.
@@ -466,6 +467,10 @@ ab, brechen `build_workbook.py` und `aggregate.py --input` mit Exit-Code 2 ab.
 Dasselbe gilt für die Gruppen: `perspektivgruppe` in `personen` ist freiwillig,
 muss aber mit der Zuordnung in `perspektivgruppen` übereinstimmen. Gerechnet
 wird mit `perspektivgruppen`.
+
+Ein Äußerungstext, der in `aussagen` zweimal steht, zählte in der Auszählung
+mehrfach. Beide Skripte brechen deshalb mit Exit-Code 2 ab und nennen die
+Nummern der Codiereinheiten (`codierung.md` Abschnitt 3).
 
 `reihenfolge` ist die Position im Gesprächsverlauf und steuert die tertiäre
 Sortierung. `quellenart` ∈ {`transkript`, `mitschrift`, `protokoll`, `diktat`}

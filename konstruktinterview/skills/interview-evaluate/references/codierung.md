@@ -177,7 +177,10 @@ Systematisch feiner zu segmentieren, als der Gedanke es verlangt, verschiebt jed
 Zahl auf der Äußerungsebene, ohne einen Befund zu gewinnen.
 
 **Keine Dubletten.** Kein Äußerungstext darf zweimal im Sheet stehen. Prüfe das
-programmatisch, nicht durch Lesen.
+programmatisch, nicht durch Lesen. Das gilt über Personen und Kategorien hinweg:
+`build_workbook.py` und `aggregate.py` brechen mit Exit-Code 2 ab und nennen die
+Dubletten. Texte, die sich nur im Weißraum oder in der Form der
+Anführungszeichen unterscheiden, gelten als gleich.
 
 ## 4. Glättung
 

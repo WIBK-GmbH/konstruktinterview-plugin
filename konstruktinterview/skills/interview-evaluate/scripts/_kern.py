@@ -107,6 +107,32 @@ def normtext(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def dubletten(stellen) -> list[str]:
+    """Meldet jede Stelle, deren Äußerungstext schon weiter vorn steht.
+
+    ``stellen`` liefert Paare aus Ortsangabe und Text. Verglichen wird nach
+    ``normtext``. Leere Texte bleiben außen vor.
+    """
+    gesehen: dict[str, str] = {}
+    befunde = []
+    for ort, text in stellen:
+        schluessel = normtext(text)
+        if not schluessel:
+            continue
+        if schluessel in gesehen:
+            befunde.append(f"{ort} wiederholt {gesehen[schluessel]}")
+        else:
+            gesehen[schluessel] = ort
+    return befunde
+
+
+def maengelliste(maengel: list[str], hoechstens: int = 10) -> str:
+    """Fasst Mängel für eine Fehlermeldung zusammen und kürzt lange Listen."""
+    rest = len(maengel) - hoechstens
+    return "; ".join(maengel[:hoechstens]) + (
+        f"; und {rest} weitere" if rest > 0 else "")
+
+
 def ohne_klammern(text: str) -> str:
     """Entfernt eckige Klammern samt Inhalt (Anonymisierungs- und Rahmungszusaetze)."""
     return re.sub(r"\s+", " ", re.sub(r"\[[^\]]*\]", " ", text)).strip()
@@ -448,9 +474,21 @@ def _pruefe_aussagen(aussagen, personen, katsys) -> None:
             raise KernFehler(
                 f"Codiereinheit {nummer}: Bewertung '{eintrag['bewertung']}' ist "
                 "nicht zulässig. Erlaubt sind +, -, o, >.")
+        if not isinstance(eintrag["aeusserung"], str):
+            raise KernFehler(
+                f"Codiereinheit {nummer}: 'aeusserung' muss Text sein.")
         if not isinstance(eintrag.get("kernaussage", False), bool):
             raise KernFehler(
                 f"Codiereinheit {nummer}: 'kernaussage' muss true oder false sein.")
+    doppelt = dubletten(
+        (f"Codiereinheit {nummer} ({eintrag['kennung']}, "
+         f"{norm_kat(eintrag['kategorie'])})", eintrag["aeusserung"])
+        for nummer, eintrag in enumerate(aussagen, start=1))
+    if doppelt:
+        raise KernFehler(
+            "Kein Äußerungstext darf zweimal in 'aussagen' stehen, sonst zählt "
+            "er in der Auszählung mehrfach: " + maengelliste(doppelt)
+            + ". Führe die Dubletten zu je einer Codiereinheit zusammen.")
 
 
 def zeilen_aus_json(daten: dict) -> list[dict]:
