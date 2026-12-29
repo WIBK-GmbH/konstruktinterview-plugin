@@ -16,12 +16,17 @@ Standort).
 
 from __future__ import annotations
 
+import html
+import io
 import json
 import math
 import os
 import re
 import unicodedata
+import zipfile
 from difflib import SequenceMatcher
+from urllib.parse import unquote
+from xml.etree import ElementTree
 
 BEWERTUNGEN = ("+", "-", "o", ">")
 
@@ -565,22 +570,187 @@ def zeilenhoehe_katsys(zellen, zeichen_pro_zeile: int = 60,
 
 
 # ---------------------------------------------------------------------------
-# Arbeitsmappe lesen
+# Office-Dateien als Ganzes lesen
 # ---------------------------------------------------------------------------
 
+# Felder in docProps/core.xml und docProps/app.xml
 DOKUMENTEIGENSCHAFTEN = {
     "title": "Titel", "subject": "Thema", "creator": "Autor",
     "lastModifiedBy": "Zuletzt geändert von", "keywords": "Schlagwörter",
     "description": "Kommentare", "category": "Kategorie",
+    "contentStatus": "Status", "Company": "Firma", "Manager": "Manager",
+    "HyperlinkBase": "Hyperlinkbasis",
 }
+# Attribute, in denen Office Namen, Beschreibungen und Hinweise ablegt
+TEXTATTRIBUTE = {
+    "name": "Name", "displayName": "Name", "userId": "Benutzerkennung",
+    "descr": "Alternativtext", "title": "Alternativtext",
+    "alt": "Alternativtext",
+    "tooltip": "Linkhinweis", "display": "Linktext",
+    "prompt": "Eingabehinweis", "promptTitle": "Eingabehinweis",
+    "error": "Eingabehinweis", "errorTitle": "Eingabehinweis",
+    "author": "Autor", "userName": "Autor", "string": "WordArt",
+    "url": "Speicherpfad",
+}
+# Formatcodes in Kopf- und Fußzeilen von Excel, etwa &C, &B, &12 oder
+# &"Arial,Fett". „&&“ steht für das Zeichen „&“ und beginnt keinen Code.
+RE_KOPFZEILENCODE = re.compile(
+    r'&(?:&|"[^"]*"|K[0-9A-F]{6}|K\d\d[+-]\d{3}|\d+|[A-Z])', re.IGNORECASE)
+# Formatierung mitten im Wort trennt keinen Text, jedes andere Element schon.
+FORMATELEMENTE = ("font", "span", "a", "b", "i", "u", "s", "strike", "strong",
+                  "em", "small", "big", "sub", "sup", "ins", "del", "r", "t")
+RE_FORMAT_TAG = re.compile(
+    rf"<!--(?!\[).*?-->|</?(?:[\w.-]+:)?(?:{'|'.join(FORMATELEMENTE)})(?=[\s/>])[^>]*>",
+    re.IGNORECASE | re.DOTALL)
+# Excel und PowerPoint schreiben Steuerzeichen als „_x000D_“.
+RE_STEUERZEICHEN = re.compile(r"_x(00[0-9A-F]{2})_", re.IGNORECASE)
+RE_ATTRIBUT = re.compile(r"""([\w:]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
 
-def textstellen_der_mappe(mappe) -> list[tuple[str, str]]:
+def _lokaler_name(element) -> str:
+    return str(element.tag).rsplit("}", 1)[-1]
+
+
+def _textattribute(paare) -> list[tuple[str, str]]:
+    """Filtert ``TEXTATTRIBUTE`` aus Paaren von Name und Wert, mit jedem Präfix."""
+    benannt = [(re.split(r"[}:]", name)[-1], wert) for name, wert in paare]
+    return [(TEXTATTRIBUTE[name], wert) for name, wert in benannt
+            if name in TEXTATTRIBUTE and wert.strip()]
+
+
+def _steuerzeichen_lesen(text: str) -> str:
+    return RE_STEUERZEICHEN.sub(lambda t: chr(int(t.group(1), 16)), text)
+
+
+def _text_ohne_tags(markup: str) -> str:
+    """Setzt Text zusammen, den Formatierungselemente zerteilen."""
+    return html.unescape(re.sub(
+        r"<[^>]*>", " ", RE_FORMAT_TAG.sub("", markup))).strip()
+
+
+def _mischtext(element) -> str:
+    """Wie ``_text_ohne_tags`` für ein gelesenes Element, mit jedem Namensraum."""
+    teile = [element.text or ""]
+    for kind in element:
+        name, text = _lokaler_name(kind).lower(), _mischtext(kind)
+        trennt = name not in FORMATELEMENTE and (
+            text.strip() or name in ("br", "cr", "tab", "p", "div"))
+        teile += [" ", text, " " if text else ""] if trennt else [text]
+        teile.append(kind.tail or "")
+    return "".join(teile)
+
+
+def _absatztext(element, ohne: tuple[str, ...]) -> str:
+    """Setzt die Textläufe eines Absatzes zusammen, ohne die Elemente in ``ohne``."""
+    name = _lokaler_name(element)
+    if name in ohne:
+        return ""
+    if name in ("t", "delText"):
+        return element.text or ""
+    if name in ("br", "cr", "tab"):
+        return "\n"
+    text = "".join(_absatztext(kind, ohne) for kind in element)
+    # Ein Textfeld im Absatz enthält eigene Absätze.
+    return f"\n{text}\n" if name == "p" else text
+
+
+def _xml_texte(element):
+    """Liefert je Textelement ``(Elementname, Text)``.
+
+    Office verteilt einen Absatz auf mehrere Textläufe. Ein Name, der mitten im
+    Wort die Formatierung wechselt, ist nur im zusammengesetzten Absatz lesbar.
+    Verfolgt Word Änderungen, liefert die Funktion den Absatz im neuen und im
+    ursprünglichen Stand, denn gelöschter Text bleibt in der Datei.
+    """
+    name = _lokaler_name(element)
+    if name in ("p", "si", "is", "text"):
+        staende = [_absatztext(element, ohne).strip("\n")
+                   for ohne in (("del", "moveFrom"), ("ins", "moveTo"))]
+        # Feldfunktionen tragen Ziele, etwa HYPERLINK "mailto:…".
+        staende.append("".join(
+            e.text or "" for e in element.iter()
+            if _lokaler_name(e) in ("instrText", "delInstrText")))
+        staende = [s for s in dict.fromkeys(staende) if s.strip()]
+        if staende:
+            yield from ((name, stand) for stand in staende)
+            return
+    if name == "textbox":
+        # VML mischt Text und Formatierung wie HTML.
+        yield name, _mischtext(element).strip()
+        return
+    if re.fullmatch(r"(?:odd|even|first)(?:Header|Footer)", name):
+        ersatz = {"&&": "&", "&L": "\n", "&C": "\n", "&R": "\n"}
+        yield name, RE_KOPFZEILENCODE.sub(
+            lambda t: ersatz.get(t.group(0).upper(), ""), element.text or "").strip()
+        return
+    if element.text and element.text.strip():
+        yield name, element.text.strip()
+    for kind in element:
+        yield from _xml_texte(kind)
+
+
+def texte_des_pakets(quelle) -> list[tuple[str, str, str]]:
+    """Liefert jeden Text einer Office-Datei als ``(Teil, Art, Text)``.
+
+    Eine ``.xlsx`` oder ``.pptx`` ist ein ZIP-Archiv aus XML-Teilen. Notizen,
+    Kommentare, Alternativtexte, Kopfzeilen, Diagrammdaten und
+    Dokumenteigenschaften stehen in eigenen Teilen und gehen mit der Datei an
+    den Auftraggeber. ``Art`` ist bei Fließtext leer. Eingebettete
+    Office-Dateien liest die Funktion mit, auch Vorlagen und einzelne Folien
+    (``.sldx``); Bilder und Binärformate wie ``.doc`` und ``.xls`` nicht.
+    """
+    ergebnis: list[tuple[str, str, str]] = []
+    with zipfile.ZipFile(quelle) as archiv:
+        for teil in archiv.namelist():
+            endung = os.path.splitext(teil)[1].lower()
+            inhalt = archiv.read(teil)
+            if inhalt.startswith(b"PK\x03\x04"):
+                ergebnis += [(teil, art, text) for _, art, text
+                             in texte_des_pakets(io.BytesIO(inhalt))]
+                continue
+            if endung not in (".xml", ".rels", ".vml", ".psmdcp"):
+                continue
+            try:
+                wurzel = ElementTree.fromstring(inhalt)
+            except ElementTree.ParseError:
+                # VML ist nicht immer wohlgeformt.
+                markup = inhalt.decode("utf-8", "replace")
+                ergebnis.append((teil, "", _text_ohne_tags(markup)))
+                ergebnis += [(teil, art, html.unescape(wert)) for art, wert
+                             in _textattribute((a, w1 or w2) for a, w1, w2
+                                               in RE_ATTRIBUT.findall(markup))]
+                continue
+            if endung == ".rels":
+                herkunft = teil.replace("_rels/", "")[:-len(".rels")]
+                ergebnis += [(herkunft, "Link", unquote(e.get("Target", "")))
+                             for e in wurzel if e.get("TargetMode") == "External"]
+                continue
+            for name, text in _xml_texte(wurzel):
+                if endung == ".psmdcp" or teil.startswith("docProps/") \
+                        and teil != "docProps/custom.xml":
+                    if name in DOKUMENTEIGENSCHAFTEN:
+                        ergebnis.append((teil, "Dokumenteigenschaft "
+                                         + DOKUMENTEIGENSCHAFTEN[name], text))
+                elif not (name == "v" and teil.startswith("xl/worksheets/")):
+                    ergebnis.append((teil, "", text))
+            for element in wurzel.iter():
+                ergebnis += [(teil, art, wert) for art, wert
+                             in _textattribute(element.attrib.items())]
+    return [(teil, art, _steuerzeichen_lesen(text)) for teil, art, text in ergebnis]
+
+
+# ---------------------------------------------------------------------------
+# Arbeitsmappe lesen
+# ---------------------------------------------------------------------------
+
+def textstellen_der_mappe(mappe, pfad: str) -> list[tuple[str, str]]:
     """Liefert jeden Text der Arbeitsmappe als ``(Ort, Text)``.
 
     Grundlage des Denylist-Abgleichs. Er läuft über die ganze Mappe, weil ein
     Klarname auch in einem Projektnamen, einer Definition, einer Codierregel
-    oder einem Zellkommentar steht und nicht nur in den Äußerungen.
+    oder einem Zellkommentar steht und nicht nur in den Äußerungen. Was nicht
+    in einer Zelle steht, etwa eine Kopfzeile, ein Textfeld oder der Autor
+    eines Kommentars, liefert ``texte_des_pakets``.
     """
     stellen = []
     for blatt in mappe.worksheets:
@@ -589,15 +759,20 @@ def textstellen_der_mappe(mappe) -> list[tuple[str, str]]:
             for zelle in reihe:
                 ort = f"{blatt.title}!{zelle.coordinate}"
                 if zelle.value is not None:
-                    stellen.append((ort, str(zelle.value)))
+                    stellen.append((ort, _steuerzeichen_lesen(str(zelle.value))))
                 if zelle.comment is not None:
                     stellen.append((f"{ort} (Kommentar)",
                                     f"{zelle.comment.author or ''} "
                                     f"{zelle.comment.text or ''}"))
-    for feld, name in DOKUMENTEIGENSCHAFTEN.items():
-        wert = getattr(mappe.properties, feld, None)
-        if wert:
-            stellen.append((f"Dokumenteigenschaft {name}", str(wert)))
+    # Zellen, Blattnamen und Kommentare tragen oben bereits ihren genauen Ort.
+    bekannt = "\n".join(normtext(text) for _, text in stellen)
+    for teil, art, text in texte_des_pakets(pfad):
+        if art.startswith("Dokumenteigenschaft") and "embeddings/" not in teil:
+            stellen.append((art, text))
+        elif not (teil.startswith(("xl/sharedStrings", "xl/worksheets/",
+                                   "xl/comments", "xl/workbook"))
+                  and normtext(text) in bekannt):
+            stellen.append((f"{teil} ({art})" if art else teil, text))
     return stellen
 
 
@@ -648,7 +823,7 @@ def lade_arbeitsmappe(pfad: str) -> dict:
                 if isinstance(zelle.value, str) and zelle.value.startswith("="):
                     formelzellen.append(f"{name}!{zelle.coordinate}")
     ergebnis["formelzellen"] = formelzellen
-    ergebnis["textstellen"] = textstellen_der_mappe(mappe)
+    ergebnis["textstellen"] = textstellen_der_mappe(mappe, pfad)
 
     if "Aussagen" not in mappe.sheetnames:
         raise KernFehler("Der Arbeitsmappe fehlt das Sheet 'Aussagen'.")

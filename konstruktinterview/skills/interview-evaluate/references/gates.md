@@ -157,6 +157,7 @@ gegengeprüft. Keine Zahl wird getippt.**
 | Plausibilität | `max(a, b, c, d) ≤ X ≤ N` in jeder Zählzeile |
 | Unterthemen | jede `X von N`-Angabe im Management Summary ≤ Personenzahl ihrer Kategorie |
 | Gesamtzahl Äußerungen | dokumentweit identisch und gleich der Zeilenzahl in `Aussagen` |
+| Äußerungen je Kategorie | eine Äußerungszahl neben einer Kategorie gleich der Zeilenzahl dieser Kategorie in `Aussagen` |
 | Stichprobe | N und Gruppengrößen gleich der Registry, Registry gleich dem Pseudonymschlüssel |
 | Bezugsgröße | einheitliche Schreibweise `X von N Personen` im ganzen Dokument, nicht „9 Personen“ neben „9 von 14“ neben „(11 von 14 Personen)“ |
 | Zähleinheit | jede Zahl deklariert, ob sie Personen oder Äußerungen zählt; Äußerungszahlen nur an den zwei zugelassenen Stellen |
@@ -169,6 +170,36 @@ Textfeld, derselben Tabellenreihe oder demselben Abschnitt. Vertauschte
 Zählzeilen auf einer Karte sind deshalb ein Fehler. Steht die Nummer nicht dort
 und nennt die Folie mehrere Unterkategorien, meldet das Gate eine Warnung: Die
 Zahl passt zu einer der Kategorien, die Zuordnung ist nicht geprüft.
+
+**Zuordnung der Äußerungszahl.** Das Gate erkennt eine Kategorie an ihrer Nummer,
+nicht am Namen allein: eine Unterkategorie an „1.1“, eine Hauptkategorie an
+„Hauptkategorie 1“ oder, am Zeilenanfang, an „1.“ mit dem Namen aus der
+Arbeitsmappe. Nennt der Satz oder die Tabellenzeile eine Kategorie, vergleicht
+das Gate die Zahl mit den Äußerungen dieser Kategorie. Steht dort keine, gilt wie
+bei der Zählzeile die nächste Zeile darüber, die mit einer Kategorie beginnt,
+danach der Titel. Ohne Kategorie gilt die Gesamtzahl. Nennt der Satz mehrere
+Kategorien als Aufzählung, gilt ihre Summe („1.1, 1.2 und 2.1 umfassen …“). Bei
+„je 9 Äußerungen“, „jeweils“, „pro Kategorie“ oder „jede der Kategorien 1.1, 1.2
+und 2.1“ gilt die Zahl für jede Kategorie einzeln. Bilden die Kategorien keine
+Aufzählung, gilt die nächste vor der Zahl. Eine Kategorie in einem eigenen
+Teilsatz hinter der Zahl gilt nicht. Lässt der Satz eine zweite Zuordnung zu,
+etwa „1.1 ist größer als 1.2 und umfasst 9 Äußerungen“, meldet das Gate eine
+Warnung: Nenne Zahl und Kategorie dann in einem eigenen Satz.
+
+| Beispiel (32 Äußerungen, davon neun in 1.1) | Ergebnis |
+|---|---|
+| „In Kategorie 1.1 wurden 9 Äußerungen codiert.“ | in Ordnung in der Prozessnotiz, Warnung im Ergebnisdokument |
+| „In Kategorie 1.1 wurden 32 Äußerungen codiert.“ | Fehler |
+| „Auf 1.1 entfallen 9 von 32 Äußerungen.“ | wie das erste Beispiel |
+| „Kategorie 1.1 ist die größte, insgesamt liegen 32 Äußerungen vor.“ | in Ordnung |
+| „Insgesamt wurden 9 Äußerungen erhoben und 1.1 war besonders häufig.“ | Fehler: Die Gesamtzahl ist 32 |
+| „Die 32 Äußerungen in 1.1 zeigen …“ | Fehler: Der Satz schreibt der Kategorie die Gesamtzahl zu |
+| „Ein Drittel der 32 Äußerungen entfällt auf 1.1.“ | in Ordnung |
+| „32 Äußerungen“ unter der Überschrift „1.1 …“ | Warnung: Kennzeichne die Gesamtzahl, etwa mit „insgesamt“ |
+
+Eine Anzahl ohne das Wort „Äußerungen“, „Aussagen“ oder „Codiereinheiten“
+vergleicht das Gate nicht, etwa die 9 in „Von den 32 Äußerungen entfallen 9 auf
+1.1“. Prüfe sie von Hand oder schreibe „9 von 32 Äußerungen“.
 
 **Zahlen in Zitaten zählen nicht mit.** Sagt eine befragte Person „Bei uns sind
 3 von 5 Kolleginnen gegangen“, ist das keine Bezugsgröße der Auswertung. Das
@@ -247,11 +278,22 @@ wird eine Liste realer Namen, Orte, Einheiten- und Projektbezeichnungen gebildet
 Ein Grep über alle Artefakte muss **null Treffer** liefern.
 
 In der Arbeitsmappe umfasst der Abgleich **jede Zelle aller vier Sheets**, dazu
-Zellkommentare, Blattnamen und die Dokumenteigenschaften der Datei (Titel, Autor,
-zuletzt geändert von). Ein Klarname in der Projektzeile des Info-Sheets, in einer
-Kategorienbezeichnung oder in einer Codierregel geht mit der Mappe genauso an den
-Auftraggeber wie einer in der Spalte `Äußerung`. Vortragsnotizen des
-Ergebnisdokuments liest das Skript nicht; prüfe sie selbst.
+Zellkommentare samt Autor, Blattnamen, Kopf- und Fußzeilen, Textfelder, Links und
+die Dokumenteigenschaften der Datei (Titel, Autor, zuletzt geändert von, Firma).
+Ein Klarname in der Projektzeile des Info-Sheets, in einer Kategorienbezeichnung
+oder in einer Codierregel geht mit der Mappe genauso an den Auftraggeber wie
+einer in der Spalte `Äußerung`.
+
+Im Ergebnisdokument liest das Skript neben dem Folientext auch, was auf der Folie
+nicht zu sehen ist: Vortragsnotizen, Kommentare samt Autor, Alternativtexte,
+Objektnamen, Links, Diagrammdaten mit eingebetteter Arbeitsmappe, SmartArt,
+Folienmaster, Layouts und Dokumenteigenschaften. In eingebetteten Word-Dateien
+liest es auch Text, den die Änderungsverfolgung als gelöscht führt. Über die Vortragsnotizen läuft
+zusätzlich die Kandidatenliste. Die Fundstelle nennt Folie und Bereich, etwa
+„Folie 3 (Notizen)“, oder den Dateiteil, etwa `ppt/commentAuthors.xml`.
+
+**[A]** Text in Bildern, Bildschirmfotos und eingebetteten Dateien der alten
+Formate `.doc`, `.xls` und `.ppt` liest das Skript nicht. Prüfe ihn selbst.
 
 Die Denylist entsteht **in Schritt 1**, zusammen mit dem Pseudonymschlüssel, und
 wird beiden Skripten als `--denylist` übergeben. Ohne sie entfällt der

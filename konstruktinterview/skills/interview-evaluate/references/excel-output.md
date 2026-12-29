@@ -363,7 +363,8 @@ wird mit `--teilbestand` zur Warnung, siehe dort.
 
 23. Abgleich der ganzen Arbeitsmappe gegen die Klarnamensliste des
     Pseudonymschlüssels: null Treffer in den Zellen aller Sheets, in
-    Zellkommentaren, Blattnamen und Dokumenteigenschaften
+    Zellkommentaren, Blattnamen, Kopf- und Fußzeilen, Textfeldern, Links und
+    Dokumenteigenschaften
 
 **Warnungen, kein Abbruch**
 
