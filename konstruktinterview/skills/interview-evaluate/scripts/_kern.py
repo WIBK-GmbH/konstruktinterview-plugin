@@ -590,17 +590,24 @@ TEXTATTRIBUTE = {
     "prompt": "Eingabehinweis", "promptTitle": "Eingabehinweis",
     "error": "Eingabehinweis", "errorTitle": "Eingabehinweis",
 }
-# Formatcodes in Kopf- und Fußzeilen von Excel, etwa &C, &B, &12 oder &"Arial,Fett"
+# Formatcodes in Kopf- und Fußzeilen von Excel, etwa &C, &B, &12 oder
+# &"Arial,Fett". „&&“ steht für das Zeichen „&“ und beginnt keinen Code.
 RE_KOPFZEILENCODE = re.compile(
-    r'&(?:"[^"]*"|K[0-9A-F]{6}|K\d\d[+-]\d{3}|\d+|[A-Z])', re.IGNORECASE)
+    r'&(?:&|"[^"]*"|K[0-9A-F]{6}|K\d\d[+-]\d{3}|\d+|[A-Z])', re.IGNORECASE)
 # Formatierung mitten im Wort trennt keinen Text, jedes andere Element schon.
 RE_FORMAT_TAG = re.compile(
     r"</?(?:font|span|b|i|u|s|strong|em|sub|sup)\b[^>]*>", re.IGNORECASE)
+# Excel und PowerPoint schreiben Steuerzeichen als „_x000D_“.
+RE_STEUERZEICHEN = re.compile(r"_x(00[0-9A-F]{2})_", re.IGNORECASE)
 RE_ATTRIBUT = re.compile(r"""([\w:]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
 
 def _lokaler_name(element) -> str:
     return str(element.tag).rsplit("}", 1)[-1]
+
+
+def _steuerzeichen_lesen(text: str) -> str:
+    return RE_STEUERZEICHEN.sub(lambda t: chr(int(t.group(1), 16)), text)
 
 
 def _text_ohne_tags(markup: str) -> str:
@@ -627,9 +634,9 @@ def _xml_texte(element):
         yield name, _text_ohne_tags(ElementTree.tostring(element, "unicode"))
         return
     if re.fullmatch(r"(?:odd|even|first)(?:Header|Footer)", name):
+        ersatz = {"&&": "&", "&L": "\n", "&C": "\n", "&R": "\n"}
         yield name, RE_KOPFZEILENCODE.sub(
-            lambda t: "\n" if t.group(0).upper() in ("&L", "&C", "&R") else "",
-            element.text or "").strip()
+            lambda t: ersatz.get(t.group(0).upper(), ""), element.text or "").strip()
         return
     if element.text and element.text.strip():
         yield name, element.text.strip()
@@ -684,7 +691,7 @@ def texte_des_pakets(quelle) -> list[tuple[str, str, str]]:
                 ergebnis += [(teil, TEXTATTRIBUTE[a], wert)
                              for a, wert in element.attrib.items()
                              if a in TEXTATTRIBUTE and wert.strip()]
-    return ergebnis
+    return [(teil, art, _steuerzeichen_lesen(text)) for teil, art, text in ergebnis]
 
 
 # ---------------------------------------------------------------------------
@@ -707,7 +714,7 @@ def textstellen_der_mappe(mappe, pfad: str) -> list[tuple[str, str]]:
             for zelle in reihe:
                 ort = f"{blatt.title}!{zelle.coordinate}"
                 if zelle.value is not None:
-                    stellen.append((ort, str(zelle.value)))
+                    stellen.append((ort, _steuerzeichen_lesen(str(zelle.value))))
                 if zelle.comment is not None:
                     stellen.append((f"{ort} (Kommentar)",
                                     f"{zelle.comment.author or ''} "
