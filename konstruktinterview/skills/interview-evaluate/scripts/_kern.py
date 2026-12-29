@@ -134,6 +134,14 @@ würde zu zum zur zwar zwischen
 """.split())
 
 
+# Der Wegfall einer Verneinung dreht die Aussage um und ist nie bloße Glättung.
+VERNEINUNGEN = frozenset("""
+kaum kein keine keinem keinen keiner keinerlei keines keinesfalls keineswegs
+nicht nichts nie niemals niemand niemandem niemanden nirgends nirgendwo ohne
+weder
+""".split())
+
+
 def inhaltswoerter(text: str) -> set[str]:
     """Inhaltstragende Wörter eines Textes, Grundlage des Substitutionsvergleichs.
 

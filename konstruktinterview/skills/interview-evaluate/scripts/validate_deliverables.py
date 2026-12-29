@@ -69,7 +69,8 @@ ZITATSTATUS
                 vollständige Äußerung; eine Wortlautredaktion (eckige Klammer,
                 Übersetzung, Anonymisierung) fließt in die Mappe zurück
   DRIFT         ein inhaltstragendes Wort steht im Zitat, das in der
-                Ursprungszeile fehlt: ein Begriff wurde substituiert
+                Ursprungszeile fehlt (ein Begriff wurde substituiert), Wörter
+                sind umgestellt oder ergänzt oder eine Verneinung fehlt ohne …
   NOT_FOUND     keine Ursprungszeile zuordenbar
 
 ANFÜHRUNGSZEICHEN
@@ -79,7 +80,8 @@ ANFÜHRUNGSZEICHEN
   einem Absatz stehen. Hausnorm sind „…“ mit Binnenzitaten in ‚…‘; die drei
   anderen Formen werden geprüft und zusätzlich als Typografiebefund gemeldet.
   Keine Variante bleibt unsichtbar: Ein Zitat, das das Gate nicht sieht, wäre
-  ein grün protokolliertes Gate ohne Prüfung.
+  ein grün protokolliertes Gate ohne Prüfung. Die Länge des Zitats spielt keine
+  Rolle. Ein typografisches Anführungszeichen ohne Gegenstück ist blockierend.
 
 DENYLIST
   Textdatei, ein Begriff je Zeile, Zeilen mit # sind Kommentare. Klarnamen,
@@ -128,7 +130,8 @@ BEISPIELE
 AUSGABE
   Markdown auf stdout, optional ein JSON-Prüfprotokoll. Exit-Code 1, sobald
   ein blockierender Verstoß vorliegt (NOT_FOUND, DRIFT, Zitat außerhalb des
-  *-Pools, falscher Marker, Zitat-Splicing, Denylist-Treffer, Zahlenabweichung,
+  *-Pools, falscher Marker, Zitat-Splicing, Anführungszeichen ohne
+  zugehöriges Zitat, Denylist-Treffer, Zahlenabweichung,
   Zählzeile außerhalb max(a, b, c, d) <= X <= N, Registry gegen
   Pseudonymschlüssel). Kandidatenlisten und Kongruenztreffer sind Warnungen und
   brechen nicht ab. Exit-Code 2 bei Bedien- oder Dateifehlern; dazu zählt ein
@@ -152,12 +155,12 @@ RE_ZAEHLZEILE = re.compile(
     r"\s*(\d+)\s*o\s*,\s*(\d+)\s*>\s*\)")
 RE_VON = re.compile(r"(\d+)\s+von\s+(\d+)")
 RE_KATNUMMER = re.compile(r"\b\d+\.\d{1,2}\b")
-RE_ZITAT_GUILLEMET = re.compile(r"»([^»«]{1,600})«|‹([^‹›]{1,600})›")
+RE_ZITAT_GUILLEMET = re.compile(r"»([^»«]+)«|‹([^‹›]+)›")
 # Ein gerades Zeichen direkt hinter einem Wort oder Satzzeichen schließt ein
 # Zitat oder steht für Zoll, wenn ein Leer- oder Satzzeichen folgt. Es eröffnet
 # dann keines.
 RE_ZITAT_GERADE = re.compile(
-    r"(?:(?<![\w.,;!?)\]])\"|\"(?![\s.,;:!?)\]]|$))([^\"]{10,600})\"")
+    r"(?:(?<![\w.,;!?)\]])\"|\"(?![\s.,;:!?)\]]|$))([^\"]{10,})\"")
 RE_DELTA = re.compile(r"\bdelta\b", re.IGNORECASE)
 RE_EINHEITEN = re.compile(
     r"(\d[\d.]*)\s*(?:codierte\s+)?(Äußerungen|Aussagen|Codiereinheiten)",
@@ -221,7 +224,7 @@ def zitate_mit_tiefe(text: str) -> list[tuple[int, str, bool]]:
             tiefe -= 1
             if tiefe == 0 and start is not None:
                 inhalt = text[start:index]
-                if 1 <= len(inhalt) <= 600:
+                if inhalt:
                     ergebnis.append((start, inhalt, mischform))
                 start = None
     return ergebnis
@@ -248,6 +251,22 @@ def zitatspannen(text: str) -> list[tuple[int, str, str]]:
         start, ende = treffer.span(1)
         spannen.append((start, text[start:ende], "gerade"))
     return sorted(spannen, key=lambda eintrag: eintrag[0])
+
+
+def ungepruefte_anfuehrung(text: str) -> str | None:
+    """Liefert den Text ab dem ersten Anführungszeichen, das zu keinem Zitat gehört.
+
+    Ohne Gegenstück oder in einer fremden Form (``«…»``, ``“…”``) entsteht keine
+    Zitatspanne, das Zitat bliebe ungeprüft. Zeichen direkt nach einer Ziffer
+    gelten als Zollzeichen.
+    """
+    belegt = set()
+    for start, inhalt, _ in zitatspannen(text):
+        belegt.update(range(start - 1, start + len(inhalt) + 1))
+    for treffer in re.finditer(r"[„»«‹›]|(?<!\d)[“”]", text):
+        if treffer.start() not in belegt:
+            return text[treffer.start():]
+    return None
 
 
 def ohne_zitate(text: str) -> str:
@@ -789,15 +808,86 @@ def _ist_kuerzung(zitat: str, eintrag) -> bool:
     if len(teile) < 2:
         return False
     for basis in (eintrag["kern"], eintrag["kern_ohne_klammern"]):
+        # Leerzeichen halten die Wortgrenzen: „ein Problem“ steht nicht in
+        # „kein Problem“.
+        basis = f" {basis} "
         position = 0
         for teil in teile:
-            gefunden = basis.find(teil, position)
+            gefunden = basis.find(f" {teil} ", position)
             if gefunden < 0:
                 break
-            position = gefunden + len(teil)
+            position = gefunden + len(teil) + 1
         else:
             return True
     return False
+
+
+def _wortfolge_passt(zitat: str, basis: str, verneinungen: bool) -> bool:
+    """Prüft, ob das Zitat die Wortfolge der Ursprungszeile behält.
+
+    Das Zitat darf Wörter weglassen, aber keine umstellen oder ergänzen.
+    Klammerinhalte des Zitats sind erlaubte Redaktion und dürfen fehlen.
+    Mit ``verneinungen`` gilt zusätzlich: Eine weggelassene Verneinung braucht
+    an dieser Stelle ein ``…``. Eine Wiederholung derselben Verneinung direkt
+    daneben („kein, kein“) zählt nicht als Auslassung.
+    """
+    worte = basis.split()
+    enden = {0}
+    markiert = False
+
+    def weiter(wort: str | None) -> set[int]:
+        neu = set()
+        for ende in enden:
+            davor = worte[ende - 1] if ende else None
+            for index in range(ende, len(worte)):
+                if worte[index] == wort:
+                    neu.add(index + 1)
+                if (verneinungen and not markiert
+                        and worte[index] in K.VERNEINUNGEN
+                        and worte[index] not in (davor, wort)):
+                    break
+            else:
+                if wort is None:
+                    neu.add(len(worte))
+        return neu
+
+    for teil in re.split(r"(\[[^\]]*\]|…|\.\.\.)", zitat):
+        if "…" in teil or "..." in teil:
+            markiert = True
+        for wort in K.nur_wortkern(teil).split():
+            if teil.startswith("["):
+                enden |= weiter(wort)
+            else:
+                enden = weiter(wort)
+                markiert = False
+    return bool(weiter(None))
+
+
+def _geaenderte_wortfolge(zitat: str, eintrag) -> str:
+    """Benennt eine Abweichung, die über das Weglassen von Wörtern hinausgeht.
+
+    Der Vergleich der Wortmengen reicht dafür nicht: „Die Leitung informiert die
+    Belegschaft“ und „Die Belegschaft informiert die Leitung“ haben dieselben
+    Wörter.
+    """
+    basen = (eintrag["kern"], eintrag["kern_ohne_klammern"])
+    if not any(_wortfolge_passt(zitat, basis, False) for basis in basen):
+        return "wortfolge"
+    if not any(_wortfolge_passt(zitat, basis, True) for basis in basen):
+        return "verneinung"
+    return ""
+
+
+def _drift_hinweis(zitat: str, eintrag, abweichung: str) -> str:
+    """Benennt, was am Wortlaut geändert ist und was zu tun ist."""
+    if abweichung == "wortfolge":
+        return ("Wörter sind umgestellt oder ergänzt. Wortfolge der "
+                "Ursprungszeile wiederherstellen.")
+    if abweichung == "verneinung":
+        return ("Eine Verneinung der Ursprungszeile fehlt. Verneinung "
+                "wiederherstellen oder die Auslassung mit … markieren.")
+    return ("Ersetzt wurde: " + ", ".join(_neue_inhaltswoerter(zitat, eintrag))
+            + ". Originalbegriff wiederherstellen.")
 
 
 def _status(zitat: str, eintrag, wert: float) -> tuple[str, str]:
@@ -806,7 +896,8 @@ def _status(zitat: str, eintrag, wert: float) -> tuple[str, str]:
     Die Art unterscheidet die beiden Fälle, die bisher denselben Rat bekamen:
     ``kuerzung`` bleibt im Ergebnisdokument und fließt nicht zurück,
     ``redaktion`` betrifft den Wortlaut und muss in die Arbeitsmappe
-    zurückgeschrieben werden.
+    zurückgeschrieben werden. Bei ``DRIFT`` nennt die Art, was sich geändert
+    hat: ``substitution``, ``wortfolge`` oder ``verneinung``.
     """
     if eintrag is None:
         return "NOT_FOUND", ""
@@ -822,6 +913,9 @@ def _status(zitat: str, eintrag, wert: float) -> tuple[str, str]:
     if wert >= 0.75:
         if _neue_inhaltswoerter(zitat, eintrag):
             return "DRIFT", "substitution"
+        abweichung = _geaenderte_wortfolge(zitat, eintrag)
+        if abweichung:
+            return "DRIFT", abweichung
         return "SMOOTHING_OK", "tilgung"
     return "NOT_FOUND", ""
 
@@ -902,6 +996,13 @@ def gate_zitat(stellen: list[Stelle], kontext: dict,
     protokoll = []
 
     for stelle in stellen:
+        ungeprueft = ungepruefte_anfuehrung(stelle.absatz)
+        if ungeprueft is not None:
+            befunde.append(K.Befund(
+                "zitat", "fehler", stelle.ort,
+                "Ein Anführungszeichen gehört zu keinem erkannten Zitat, der "
+                "Text dahinter ist nicht geprüft.",
+                f"Setze Zitate paarig in „…“. Fundstelle: {ungeprueft[:60]}"))
         for zitat, marker, art in _zitate_der_stelle(stelle):
             if len(zitat) < 10:
                 continue
@@ -962,9 +1063,8 @@ def gate_zitat(stellen: list[Stelle], kontext: dict,
                 befunde.append(K.Befund(
                     "zitat", "fehler", stelle.ort,
                     f"DRIFT: „{kurz}“ weicht von der Ursprungszeile ab.",
-                    f"Aussagen!{bester['excel_zeile']}, Wert {wert:.2f}. Ersetzt "
-                    "wurde: " + ", ".join(_neue_inhaltswoerter(zitat, bester))
-                    + ". Originalbegriff wiederherstellen."))
+                    f"Aussagen!{bester['excel_zeile']}, Wert {wert:.2f}. "
+                    + _drift_hinweis(zitat, bester, abweichung)))
             elif status == "SMOOTHING_OK":
                 if abweichung in ("kuerzung", "tilgung"):
                     hinweis = ("Gekürzt, ohne den Wortlaut zu ändern. Die "
