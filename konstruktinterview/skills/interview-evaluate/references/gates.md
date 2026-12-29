@@ -396,7 +396,7 @@ Das Skript kennt zwei Aufrufformen. Die Begriffe stehen so im Prüfprotokoll, in
 
 | Modus | Aufruf | Was läuft |
 |---|---|---|
-| **Modus A** | nur `--workbook` | die Arbeitsmappe gegen sich selbst: Sheetfolge, Wertebereiche, Dubletten, die aus dem Sheet `Aussagen` neu berechnete Auszählung gegen die geschriebene, Pflichtzeilen des Info-Sheets, Registry. Mit `--denylist` zusätzlich der Denylist-Abgleich über die ganze Mappe, mit `--key` die Registry-Gegenprüfung. |
+| **Modus A** | nur `--workbook` | die Arbeitsmappe gegen sich selbst: Sheetfolge, Kopfzeilen samt Bezugsgröße in `Auszählung!C1`, Wertebereiche, Dubletten, die aus dem Sheet `Aussagen` neu berechnete Auszählung gegen die geschriebene, Umfang und Pflichtzeilen des Info-Sheets, Registry. Mit `--denylist` zusätzlich der Denylist-Abgleich über die ganze Mappe, mit `--key` die Registry-Gegenprüfung. |
 | **Modus B** | `--workbook` plus `--deck` oder `--report` | zusätzlich jede Zahl und jedes Zitat der Endartefakte gegen die Arbeitsmappe. Erst hier greifen Zitat-Gate, Kongruenz-Lint, der Dokumentteil des Zähl-Gates und der Dokumentteil des Konsistenz-Gates. |
 
 **Modus A ist eine Mappenprüfung, keine Vollprüfung.** Ohne Endartefakt haben

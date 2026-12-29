@@ -88,6 +88,13 @@ falsch. `_kern.py` erzwingt deshalb den Datentyp `str` für
 `aussagen[].kategorie` und `kategoriensystem[].nummer` und bricht bei einer Zahl
 mit Exit-Code 2 ab.
 
+Beim **Lesen** einer Arbeitsmappe gilt dasselbe: Steht eine Kategoriennummer in
+`Aussagen`, `Kategoriensystem` oder `Auszählung` als Zahl oder Datum, etwa nach
+einer Änderung von Hand, brechen `aggregate.py --workbook` und
+`validate_deliverables.py` mit Exit-Code 2 ab und nennen die Zellen.
+`aggregate.py --workbook` bricht außerdem ab, wenn eine Zeile aus der Zählung
+fiele, etwa wegen einer Kategorie, die im Kategoriensystem fehlt.
+
 **Vollständigkeit ist erzwungen.** In A, B, C und E darf keine Zelle leer sein.
 D ist die einzige optionale Spalte.
 
