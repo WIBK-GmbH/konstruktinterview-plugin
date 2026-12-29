@@ -63,18 +63,20 @@ BEISPIELE
 AUSGABE
   Markdown, JSON oder Zählzeilen auf stdout. Exit-Code 1, wenn eine Zählzeile
   die Regel max(a, b, c, d) <= X <= N verletzt, 2 bei Bedienfehlern, wenn
-  meta.n_personen nicht zur Zahl der Einträge in personen passt oder wenn sich
-  eine Arbeitsmappe nicht vollständig auszählen lässt, etwa wegen einer
-  Kategorie, die im Kategoriensystem fehlt.
+  meta.n_personen nicht zur Zahl der Einträge in personen passt, wenn ein
+  Äußerungstext mehrfach vorkommt oder wenn sich eine Arbeitsmappe nicht
+  zuverlässig auszählen lässt, etwa wegen einer Kategorie, die im
+  Kategoriensystem fehlt.
 """
 
 
 def pruefe_mappe(mappe: dict) -> None:
-    """Bricht ab, wenn eine Zeile der Arbeitsmappe aus der Zählung fiele.
+    """Bricht ab, wenn eine Zeile der Arbeitsmappe nicht genau einmal zählt.
 
     Die Aggregation zählt nur bekannte Kategorien und Bewertungen. Eine von
     Hand geänderte Zeile mit einem Tippfehler fehlte sonst ohne Meldung in den
-    Summen. Für die JSON-Codiertabelle prüft das ``K.lade_codierung``.
+    Summen, eine kopierte Zeile zählte doppelt. Für die JSON-Codiertabelle
+    prüft das ``K.lade_codierung``.
     """
     nummern = [k["nummer"] for k in mappe["katsys"] if k["ebene"] == "unter"]
     registry = [k for liste in mappe["registry"].values() for k in liste]
@@ -101,12 +103,14 @@ def pruefe_mappe(mappe: dict) -> None:
         elif registry and zeile["kennung"] not in registry:
             maengel.append(f"{ort}: Kennung {zeile['kennung']} steht in keiner "
                            "Perspektivgruppe")
+        if not K.normtext(zeile["aeusserung"]):
+            maengel.append(f"{ort}: Die Spalte Äußerung ist leer")
+    maengel += K.dubletten((f"Aussagen!{zeile['excel_zeile']}", zeile["aeusserung"])
+                           for zeile in mappe["zeilen"])
     if maengel:
-        rest = len(maengel) - 10
         raise K.KernFehler(
-            "Die Arbeitsmappe lässt sich nicht vollständig auszählen: "
-            + "; ".join(maengel[:10])
-            + (f"; und {rest} weitere" if rest > 0 else "") + ".")
+            "Die Arbeitsmappe lässt sich nicht zuverlässig auszählen: "
+            + K.maengelliste(maengel) + ".")
 
 
 def daten_laden(args) -> dict:
