@@ -244,7 +244,8 @@ Perspektivgruppen (14 Interviews gesamt):
 ```
 
 Dies ist die **einzige** Stelle im Workbook mit Gruppenzuordnung. Die Listen
-müssen partitionierend sein und werden gegen den Pseudonymschlüssel gegengeprüft
+müssen partitionierend sein, und jeder Gruppenname kommt nur einmal vor. Das
+Prüfskript hält sie gegen den Pseudonymschlüssel
 (`validate_deliverables.py --key`).
 
 *Bei Auswertungen, die stark nach Gruppen differenzieren*, entsteht die

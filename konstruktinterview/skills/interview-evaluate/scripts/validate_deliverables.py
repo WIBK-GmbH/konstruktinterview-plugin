@@ -102,7 +102,8 @@ PSEUDONYMSCHLÜSSEL (--key)
   stammen die Registry-Gegenprüfung und die Zitierfähigkeitsregel: bei
   Mitschrift, Gedächtnisprotokoll und Diktat ist wörtliches Zitieren
   unzulässig. Fehlt --key oder die Spalte Perspektivgruppe, meldet das
-  Protokoll „Registry-Gegenprüfung nicht durchgeführt“.
+  Protokoll „Registry-Gegenprüfung nicht durchgeführt“. Fehlt die Quellenart
+  einer zitierten Person, meldet es „Zitierfähigkeit nicht geprüft“.
 
 GLOSSAR (--glossar)
   JSON: {"kategorien": {"1.1": "verbindlicher Name"},
@@ -1091,6 +1092,7 @@ def gate_zitat(stellen: list[Stelle], kontext: dict,
     pool_stern = [e for e in pool_alle if e["stern"]]
     gruppennamen = [n for n in (kontext["registry"] or {}) if len(n) > 3]
     protokoll = []
+    ohne_quellenart: list[str] = []
 
     for stelle in stellen:
         ungeprueft = ungepruefte_anfuehrung(stelle.absatz)
@@ -1239,9 +1241,11 @@ def gate_zitat(stellen: list[Stelle], kontext: dict,
                     "zitat", "warnung", stelle.ort,
                     f"Zitatlänge {len(zitat)} Zeichen liegt außerhalb von 30 bis 400."))
 
-            if quellenarten and bester is not None and status != "NOT_FOUND":
+            if quellenarten is not None and zuordenbar:
                 art = quellenarten.get(bester["kennung"])
-                if art and art != "transkript":
+                if not art:
+                    ohne_quellenart.append(bester["kennung"])
+                elif art != "transkript":
                     befunde.append(K.Befund(
                         "zitat", "fehler", stelle.ort,
                         f"Die Quellenart {art!r} der Kennung {bester['kennung']} "
@@ -1249,6 +1253,14 @@ def gate_zitat(stellen: list[Stelle], kontext: dict,
                         "Nur sinngemäß und ohne Anführungszeichen im Rahmentext "
                         "wiedergeben; eine Kennzeichnung heilt die fehlende "
                         "Wortlautqualität nicht."))
+    if ohne_quellenart:
+        befunde.append(K.Befund(
+            "zitat", "warnung", "Pseudonymschlüssel",
+            "Zitierfähigkeit nicht geprüft: Die Quellenart fehlt bei "
+            + ", ".join(sorted(set(ohne_quellenart))) + ".",
+            f"Betroffene Zitate: {len(ohne_quellenart)}. Trage je Kennung "
+            "transkript, mitschrift, protokoll oder diktat ein; wörtlich "
+            "zitierfähig ist nur das Transkript."))
     kontext["zitatprotokoll"] = protokoll
     return befunde
 
@@ -1698,8 +1710,10 @@ def nicht_geprueft(args, stellen, baseline, aktiv) -> list[str]:
         offen.append("Denylist-Abgleich: nicht geprüft ohne --denylist. Der "
                      "blockierende Teil des Anonymisierungs-Gates entfällt.")
     if laeuft("konsistenz") and not args.key:
-        offen.append("Registry-Gegenprüfung und Quellenart-Regel: nicht geprüft "
-                     "ohne --key.")
+        offen.append("Registry-Gegenprüfung: nicht geprüft ohne --key.")
+    if laeuft("zitat") and stellen and not args.key:
+        offen.append("Quellenart-Regel: nicht geprüft ohne --key. Ob die "
+                     "Zitate aus einem Transkript stammen, ist offen.")
     if laeuft("konsistenz") and not args.glossar:
         offen.append("Umbenennungs-Lint: nicht geprüft ohne --glossar.")
     if laeuft("zitat") and stellen and not args.zitatregistry:

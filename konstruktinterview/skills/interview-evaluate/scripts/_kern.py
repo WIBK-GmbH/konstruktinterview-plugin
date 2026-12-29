@@ -258,6 +258,22 @@ def _pruefe_stichprobe(meta, personen) -> None:
             f"{len(personen)} Einträge. Gleiche beide Angaben ab.")
 
 
+def _pruefe_gruppennamen(namen, ort: str) -> None:
+    """Bricht ab, wenn ein Gruppenname doppelt vorkommt.
+
+    Die Auswertung führt die Gruppen unter ihrem Namen. Bei zwei gleichnamigen
+    Gruppen ginge eine davon samt ihren Personen ohne Meldung verloren.
+    """
+    gesehen = set()
+    for name in namen:
+        schluessel = " ".join(str(name).split()).casefold()
+        if schluessel in gesehen:
+            raise KernFehler(
+                f"Die Perspektivgruppe '{name}' kommt {ort} mehrfach vor. Führe "
+                "die Einträge zusammen oder benenne eine Gruppe um.")
+        gesehen.add(schluessel)
+
+
 def _pruefe_gruppen(gruppen, personen) -> None:
     if not isinstance(gruppen, list) or not gruppen:
         raise KernFehler("'perspektivgruppen' muss eine nicht leere Liste sein.")
@@ -271,6 +287,7 @@ def _pruefe_gruppen(gruppen, personen) -> None:
             raise KernFehler(
                 f"Die Perspektivgruppe '{gruppe.get('name')}' enthält keine Kennungen.")
         verteilt.extend(gruppe["kennungen"])
+    _pruefe_gruppennamen([g["name"] for g in gruppen], "in 'perspektivgruppen'")
     doppelt = sorted({k for k in verteilt if verteilt.count(k) > 1})
     if doppelt:
         raise KernFehler(
@@ -656,7 +673,7 @@ def info_wert(info, label: str):
 
 def registry_aus_info(info) -> dict[str, list[str]]:
     """Liest die Perspektivgruppen-Registry aus dem Info-Sheet."""
-    registry: dict[str, list[str]] = {}
+    registry: list[tuple[str, list[str]]] = []
     muster = re.compile(r"^\s*\d+\.\s*(.+?)\s*\(\s*\d+\s+Interviews?\s*\)\s*:?\s*$")
     for spalte_a, spalte_b in info:
         if not spalte_a or not spalte_b:
@@ -664,8 +681,9 @@ def registry_aus_info(info) -> dict[str, list[str]]:
         treffer = muster.match(str(spalte_a))
         if treffer:
             kennungen = [k.strip() for k in str(spalte_b).split(",") if k.strip()]
-            registry[treffer.group(1)] = kennungen
-    return registry
+            registry.append((treffer.group(1), kennungen))
+    _pruefe_gruppennamen([name for name, _ in registry], "im Sheet Info")
+    return dict(registry)
 
 
 def n_aus_info(info, kopf_c) -> int | None:
