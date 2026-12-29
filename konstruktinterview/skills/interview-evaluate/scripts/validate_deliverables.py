@@ -192,11 +192,12 @@ RE_DELTA = re.compile(r"\bdelta\b", re.IGNORECASE)
 # Punkte gelten nur als Tausendertrennung. Die Gliederungsnummer in
 # „3. Aussagen im Überblick“ oder „1.1 Aussagen zum Stand“ ist keine Anzahl.
 RE_EINHEITEN = re.compile(
-    r"(?<![\d.])(\d{1,3}(?:\.\d{3})+|\d+)\s*(?:codierte\s+)?"
+    r"(?<![\d.])(\d{1,3}(?:\.\d{3})+|\d+)\s*(?:codierten?\s+)?"
     r"(Äußerungen|Aussagen|Codiereinheiten)", re.IGNORECASE)
 # „9 von “, „9 von den “ oder „9 der “ direkt vor einer Äußerungszahl
 RE_ANTEIL = re.compile(
-    r"(\d+)\s+(?:von|aus|der)\s+(?:(?:den|insgesamt|allen)\s+)*$", re.IGNORECASE)
+    r"(?<![\w.])(\d{1,3}(?:\.\d{3})+|\d+)\s+(?:von|aus|der)\s+"
+    r"(?:(?:den|insgesamt|allen)\s+)*$", re.IGNORECASE)
 # Wort direkt vor der Zahl, das sie als Gesamtzahl kennzeichnen kann:
 # „ein Drittel der 32“, „von den 32“, „die 32“
 RE_VOR_GESAMTZAHL = re.compile(
@@ -206,6 +207,14 @@ RE_VOR_GESAMTZAHL = re.compile(
 RE_ANZAHL_VON = re.compile(
     r"\b(?:besteh\w+|(?:An)?zahl|Summe|Umfang|Menge)\s+(?:von|aus)\s+"
     r"(?:(?:den|insgesamt)\s+)*$", re.IGNORECASE)
+# „3 von 4 Unterkategorien“: Angabe, die weder Personen noch alle Äußerungen
+# einer Kategorie zählt. Ein Verb darf nicht dazwischenstehen („3 von 6 nennen
+# Themen“), deshalb sind nur Bewertungen als Beiwort zugelassen.
+RE_ANDERE_EINHEIT = re.compile(
+    r"[^\S\n]+(?:(?:positiv|negativ|kritisch|neutral|zitierfähig)\w*[^\S\n]+"
+    r"(?:Äußerungen|Aussagen|Codiereinheiten)|Einheiten|Kernaussagen|Zitaten?"
+    r"|(?:Unter|Haupt|Ober)?kategorien|(?:Unter)?themen|(?:Leit)?fragen|Folien"
+    r"|Handlungsfeldern?|Empfehlungen)\b", re.IGNORECASE)
 KATEGORIEWORT = r"(?:(?:Unter|Haupt|Ober)?kategorien?\s+)?"
 # Wort, das eine Zahl auf jede genannte Kategorie einzeln bezieht: „je 9“,
 # „jeweils“, „pro Kategorie“, „jede der Kategorien“, „sowohl in 1.1 als auch“.
@@ -219,6 +228,19 @@ RE_JE_KATEGORIE = re.compile(
     r"|[a-zäöüß]+e[mnrs]?))*\s+(?!(?:Unter|Haupt|Ober)?[Kk]ategorie)[A-ZÄÖÜ])"
     rf"|(?i:sowohl(?:\s+(?:auf|in|bei|unter|zu|für|aus))?"
     rf"(?:\s+(?:die|der|den))?\s+{KATEGORIEWORT}§))")
+# Bewertungen im Klartext mit ihrem Zeichen in der Arbeitsmappe
+BEWERTUNGSWORT = {"+": "positiv", "-": "negativ|kritisch", "o": "neutral",
+                  ">": "(?:Veränderungs)?w[uü]nsch"}
+RE_BEWERTUNGSWORT = re.compile(
+    r"\b(?:" + "|".join(f"({wort})" for wort in BEWERTUNGSWORT.values())
+    + r")(?:e[mnrs]?)?\b", re.IGNORECASE)
+# Wörter, die „In 1.1 sind 3 von 9 Äußerungen negativ“ nicht weiter einschränken.
+# Jedes andere Wort kann es: „nur in der Frühschicht“, „mehr als 3 von 9“.
+OHNE_EINSCHRAENKUNG = frozenset(
+    "in bei unter zu die der den von ist sind war waren wurde wurden gilt gelten als "
+    "enthält enthalten ein eine einen und oder sowie bis je jeweils insgesamt damit "
+    "dabei zudem außerdem bewertet codiert kategorie kategorien unterkategorie "
+    "unterkategorien hauptkategorie hauptkategorien".split())
 RE_JE_AM_ENDE = re.compile(r"\b(?:je|jeweils)\s+$", re.IGNORECASE)
 # „9 Äußerungen entfallen auf 1.1 und auf 1.2 entfallen 7“: Text zwischen einer
 # Kategorie und der nächsten Zahl, zu der sie gehört
@@ -1246,7 +1268,8 @@ def _satz_der_zahl(absatz: str, treffer) -> tuple[str, int]:
 def _teilsatz(satz: str, position: int, namen: dict) -> str:
     """Teilsatz der Äußerungszahl an ``position``.
 
-    In der Rückgabe steht „¤“ für die Zahl und „§“ für jede Kategorie.
+    In der Rückgabe steht „¤“ für die Zahl, „§“ für jede Kategorie und „¶“ für
+    eine weitere Äußerungszahl, die den Teilsatz am Anfang oder Ende begrenzt.
 
     Kommas in einer Aufzählung von Kategorien, in einer Klammer und um einen
     Relativsatz trennen ihn nicht: In „Jede der Kategorien 1.1, 1.2 und 2.1
@@ -1274,17 +1297,23 @@ def _teilsatz(satz: str, position: int, namen: dict) -> str:
     davor, danach = satz[:position], satz[position:]
     for zahl in RE_EINHEITEN.finditer(satz):
         if zahl.start() < position:
-            davor = satz[zahl.end():position]
+            davor = "¶" + satz[zahl.end():position]
         elif zahl.start() > position:
             # „je“ direkt vor der nächsten Zahl gehört zu ihr.
-            danach = RE_JE_AM_ENDE.sub("", satz[position:zahl.start()])
+            danach = RE_JE_AM_ENDE.sub("", satz[position:zahl.start()]) + "¶"
             break
     return re.split(r"[,;]", davor)[-1] + RE_EINHEITEN.sub(
         "¤", re.split(r"[,;]", danach)[0], count=1)
 
 
+def _ganzzahl(text: str) -> int:
+    """Zahl ohne ihre Tausenderpunkte."""
+    return int(text.replace(".", ""))
+
+
 def _bezug_der_einheitenzahl(stelle: Stelle, absatz: str, treffer,
-                             namen: dict) -> tuple[list, str, str, list, bool]:
+                             namen: dict, gesamt: int
+                             ) -> tuple[list, str, str, list, bool]:
     """Kategorien, die eine Äußerungszahl beschreibt.
 
     Rückgabe wie bei ``_kategorien_im_satz``; der Fundort ist ``davor`` oder
@@ -1292,9 +1321,19 @@ def _bezug_der_einheitenzahl(stelle: Stelle, absatz: str, treffer,
     im Satz gilt die nächste Zeile darüber, die mit einer Kategorie beginnt,
     sonst der Titel.
     """
-    im_satz = _kategorien_im_satz(*_satz_der_zahl(absatz, treffer), namen)
+    satz, position = _satz_der_zahl(absatz, treffer)
+    im_satz = _kategorien_im_satz(satz, position, namen)
     if im_satz[0]:
         return im_satz
+    # „In 1.1 sind 3 von 9 Äußerungen negativ und 1 von 9 Äußerungen positiv“:
+    # Die zweite 9 zählt dieselben Äußerungen wie die erste.
+    if _ganzzahl(treffer.group(1)) != gesamt and RE_ANTEIL.search(satz[:position]):
+        for vorige in reversed(list(RE_EINHEITEN.finditer(satz[:position]))):
+            if vorige.group(1) != treffer.group(1):
+                break
+            bezug = _kategorien_im_satz(satz, vorige.start(), namen)
+            if bezug[0]:
+                return bezug
     andere = im_satz[3]
     anfang = absatz.rfind("\n", 0, treffer.start()) + 1
     zeilen = stelle.davor + absatz[:anfang].splitlines()
@@ -1339,22 +1378,137 @@ def _rolle_der_gesamtzahl(vorspann: str, dahinter: str, fundort: str,
     return "kategorie" if zugeordnet else "gesamt"
 
 
+def _aeusserungen(ebene2: dict, kategorien, zeichen=("gesamt",)) -> int:
+    """Äußerungen mit diesen Bewertungen, ohne Kategorie in der ganzen Mappe.
+
+    Eine Hauptkategorie zählt ihre Unterkategorien mit.
+    """
+    return sum(werte[z] for nummer, werte in ebene2.items() for z in zeichen
+               if not kategorien or any(f"{nummer}.".startswith(f"{k}.")
+                                        for k in kategorien))
+
+
+def _bewertung_des_anteils(stelle: Stelle, absatz: str, teilsatz: str,
+                           kontext: dict) -> tuple[set[str], bool]:
+    """Bewertungen, die „3 von 9 Äußerungen“ zählt, und ob nur sie zählen.
+
+    Es gelten die Wörter hinter der Angabe, sonst die davor: „3 von ¤ negativ
+    und 1 von ¤ positiv“, „Negativ sind 3 von ¤“. Eine verneinte Bewertung zählt
+    nicht. Der zweite Wert ist falsch, sobald der Teilsatz ein Wort enthält, das
+    die Angabe weiter einschränken kann („3 von ¤ aus der Frühschicht“), oder der
+    Absatz eine Perspektivgruppe nennt.
+    """
+    def bewertungen(text: str) -> set[str]:
+        return {zeichen for fund in RE_BEWERTUNGSWORT.finditer(text)
+                for zeichen, wort in zip(BEWERTUNGSWORT, fund.groups()) if wort}
+
+    vorn, _, hinten = teilsatz.partition("¤")
+    direkt = re.split(r"\b(?:und|sowie|aber)\b", vorn)[-1]
+    hinten = hinten.split("|")[0]
+    if hinten.endswith("¶"):
+        # Ab dem letzten „und“ gehört der Text zur nächsten Zahl.
+        hinten = RE_ANTEIL.sub("", hinten[:-1])
+        hinten = re.sub(r"\b(?:und|sowie|aber)\b(?!.*\b(?:und|sowie|aber)\b).*", "",
+                        hinten, flags=re.DOTALL)
+    dahinter = re.split(r"\b(?:und|sowie|aber)\b(?=.*\d)|\d", hinten)[0]
+    if re.search(r"\b(?:nicht|kein\w*|weder)\b", vorn + hinten, re.IGNORECASE):
+        return set(), False
+    # „Positiv und negativ sind 4 von ¤“, aber „¶ negativ und neutral 2 von ¤“
+    zeichen = bewertungen(dahinter) or bewertungen(direkt) and bewertungen(
+        direkt if "¶" in vorn else vorn)
+    # Eine Bewertung am Anfang gehört zur Angabe in der Tabellenzelle davor:
+    # „| 3 von 9 Äußerungen negativ | 1 von ¤ positiv |“.
+    direkt = re.sub(rf"^¶\s*{RE_BEWERTUNGSWORT.pattern}\s*\|", " ", direkt,
+                    flags=re.IGNORECASE)
+    for name in kontext["namen"].values():
+        vorn = re.sub(f"(?<=§)(?:{name.pattern})", " ", vorn, flags=re.IGNORECASE)
+    rest = [wort for wort in re.findall(r"\w+", RE_ANTEIL.sub(" ", vorn) + hinten)
+            if wort.casefold() not in OHNE_EINSCHRAENKUNG
+            and not RE_BEWERTUNGSWORT.fullmatch(wort)]
+    eindeutig = not rest and bewertungen(direkt + dahinter) <= zeichen and \
+        not _genannte_gruppen(f"{stelle.titel}\n{absatz}", kontext["registry"] or {})
+    return zeichen, eindeutig
+
+
+def _unvollstaendig(stelle: Stelle, gefunden: str) -> K.Befund:
+    """Warnung zu „3 von 9 Äußerungen aus der Fertigung sind negativ“."""
+    return K.Befund(
+        "zaehl", "warnung", stelle.ort,
+        f"{gefunden!r} ist nicht vollständig gegengeprüft.",
+        "Die Zahl passt zum Sheet Aussagen. Der Absatz enthält aber weitere "
+        "Angaben, etwa eine Gruppe, die das Gate dabei nicht auswertet. Prüfe die "
+        "Zahl von Hand oder nenne Zahl, Kategorie und Bewertung in einem eigenen "
+        "Satz.")
+
+
+def _pruefe_anteil(stelle: Stelle, absatz: str, treffer, kategorien: list[str],
+                   kontext: dict, titel: list[str] = ()) -> K.Befund | None:
+    """Prüft die 3 in „3 von 9 Äußerungen“, wenn die 9 schon geprüft ist.
+
+    Die 9 zählt die Äußerungen in ``kategorien``, ohne Kategorie die in der
+    ganzen Arbeitsmappe. Dann kann die 3 auch zu ``titel`` gehören, der
+    Kategorie der Überschrift. Nennt der Teilsatz eine Bewertung, vergleicht das
+    Gate die 3 mit deren Äußerungen.
+    """
+    anteil = RE_ANTEIL.search(absatz[:treffer.start()])
+    if not anteil:
+        return None
+    x, n = _ganzzahl(anteil.group(1)), _ganzzahl(treffer.group(1))
+    gefunden = " ".join(absatz[anteil.start():treffer.end()].split())
+    if x > n:
+        # „Fassung 2026 der 32 Äußerungen“ nennt keinen Anteil.
+        return K.Befund(
+            "zaehl", "fehler", stelle.ort,
+            f"{gefunden!r} nennt mehr Äußerungen, als es gibt."
+        ) if re.search(r"\svon\s", anteil.group(0), re.IGNORECASE) else None
+
+    teilsatz = _teilsatz(*_satz_der_zahl(absatz, treffer), kontext["namen"])
+    zeichen, eindeutig = _bewertung_des_anteils(stelle, absatz, teilsatz, kontext)
+    ebene2 = kontext["ebene2"]
+    # „je 3 von 9 Äußerungen in 1.1 und 2.1“ gilt für jede Kategorie einzeln.
+    einzeln = len(kategorien) > 1 and n != _aeusserungen(ebene2, kategorien)
+    soll = [_aeusserungen(ebene2, auswahl, zeichen)
+            for auswahl in ([[k] for k in kategorien] if einzeln else [kategorien])]
+    if zeichen and set(soll) == {x} or \
+            titel and x == _aeusserungen(ebene2, titel, zeichen or ("gesamt",)):
+        if zeichen and not eindeutig:
+            return _unvollstaendig(stelle, gefunden)
+        return K.Befund(
+            "zaehl", "warnung", stelle.ort,
+            f"{gefunden!r} zählt einen Teil der Äußerungen.",
+            "Das Ergebnisdokument nennt Äußerungen nur als Gesamtzahl. Befunde "
+            "stehen als 'X von N Personen'.") if stelle.artefakt == "Deck" else None
+    if not zeichen:
+        return K.Befund(
+            "zaehl", "warnung", stelle.ort,
+            f"Die {anteil.group(1)} in {gefunden!r} ist nicht gegengeprüft.",
+            "Das Gate vergleicht sie nur, wenn derselbe Teilsatz eine Bewertung "
+            "nennt (positiv, negativ, neutral, Veränderungswunsch). Prüfe sie "
+            "von Hand.")
+    return K.Befund(
+        "zaehl", "fehler" if eindeutig else "warnung",
+        stelle.ort,
+        f"{gefunden!r} passt nicht zu den Bewertungen im Sheet Aussagen.",
+        f"Mit {' oder '.join(z for z in BEWERTUNGSWORT if z in zeichen)} bewertet: "
+        + ("je Kategorie " if einzeln else "") + ", ".join(map(str, soll))
+        + (f" in {', '.join(kategorien)}." if kategorien else " insgesamt."))
+
+
 def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
                           kontext: dict) -> K.Befund | None:
     """Prüft eine Äußerungszahl gegen die Gesamtzahl oder die ihrer Kategorie."""
     gesamt = kontext["einheiten"]
-    zahl = int(treffer.group(1).replace(".", ""))
+    zahl = _ganzzahl(treffer.group(1))
     gefunden = " ".join(treffer.group(0).split())
     namen = kontext["namen"]
     kategorien, fundort, zwischen, andere, eindeutig = _bezug_der_einheitenzahl(
-        stelle, absatz, treffer, namen)
+        stelle, absatz, treffer, namen, gesamt)
 
     def befund(schwere, text, detail=""):
         return K.Befund("zaehl", schwere, stelle.ort, text, detail)
 
     def anzahl(kategorie: str) -> int:
-        return sum(werte["gesamt"] for nummer, werte in kontext["ebene2"].items()
-                   if f"{nummer}.".startswith(f"{kategorie}."))
+        return _aeusserungen(kontext["ebene2"], [kategorie])
 
     if not kategorien and zahl != gesamt:
         for block in andere:
@@ -1365,7 +1519,8 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
                     f"Im Sheet Aussagen stehen insgesamt {gesamt} Äußerungen. Prüfe "
                     "die Zahl oder nenne sie direkt bei ihrer Kategorie.")
     if not kategorien:
-        return None if zahl == gesamt else befund(
+        return _pruefe_anteil(
+            stelle, absatz, treffer, [], kontext) if zahl == gesamt else befund(
             "fehler", f"Die genannte Zahl {gefunden!r} entspricht nicht der "
                       f"Zeilenzahl im Sheet Aussagen ({gesamt}).",
             "Zählt sie die Äußerungen einer Kategorie, nenne deren Nummer.")
@@ -1385,17 +1540,36 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
         soll_text = "zusammen " * (len(kategorien) > 1) \
             + f"{sum(je_kategorie)} Äußerungen"
     anteil = RE_ANTEIL.search(vorspann)
+    eingeschraenkt = False
     if anteil and zahl == gesamt and fundort in IM_SATZ:
-        zahl = int(anteil.group(1))
+        zahl = _ganzzahl(anteil.group(1))
         gefunden = " ".join(absatz[anteil.start():treffer.end()].split())
+        # „In 1.1 sind 3 von 32 Äußerungen negativ“
+        zeichen, nur_bewertung = _bewertung_des_anteils(
+            stelle, absatz, teilsatz, kontext)
+        if zeichen:
+            bewertet = [_aeusserungen(kontext["ebene2"], [k], zeichen)
+                        for k in kategorien] if einzeln else [
+                _aeusserungen(kontext["ebene2"], kategorien, zeichen)]
+            soll_text += ", davon passend bewertet " + ", ".join(map(str, bewertet))
+            bewertet = set(bewertet) if len(set(bewertet)) == 1 else set()
+            soll = bewertet if nur_bewertung else soll | bewertet
+            eingeschraenkt = not nur_bewertung
+            if eingeschraenkt and zahl not in soll and zahl < max(bewertet, default=0):
+                return befund(
+                    "warnung", f"{gefunden!r} passt nicht zu den Bewertungen im "
+                               f"Sheet Aussagen. Kategorie {aufzaehlung} hat "
+                               f"{soll_text}.",
+                    "Der Absatz schränkt die Angabe weiter ein, etwa auf eine "
+                    "Gruppe. Prüfe sie von Hand.")
     elif zahl == gesamt and zahl not in soll:
         rolle = _rolle_der_gesamtzahl(
             vorspann, RE_SATZENDE.split(absatz[treffer.end():])[0], fundort,
             zwischen, kategorien, namen)
-        if rolle == "gesamt":
-            return None
+        if rolle == "gesamt" or rolle == "unklar" and "gesamt" in teilsatz.casefold():
+            return _pruefe_anteil(stelle, absatz, treffer, [], kontext, kategorien)
         if rolle == "unklar":
-            return None if "gesamt" in teilsatz.casefold() else befund(
+            return befund(
                 "warnung",
                 f"{gefunden!r} ist die Gesamtzahl, steht aber bei Kategorie "
                 f"{aufzaehlung} ({soll_text}).",
@@ -1420,12 +1594,25 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
             f"Im Sheet Aussagen stehen insgesamt {gesamt} Äußerungen."
             + " Ist die Gesamtzahl gemeint, schreibe „von insgesamt "
               f"{gesamt} Äußerungen“." * (zahl == gesamt))
+    if eingeschraenkt:
+        return _unvollstaendig(stelle, gefunden)
+    # Bei „9 von 32 Äußerungen in 1.1“ ist die 9 schon verglichen.
+    if not (anteil and _ganzzahl(treffer.group(1)) == gesamt and fundort in IM_SATZ):
+        teil = _pruefe_anteil(stelle, absatz, treffer, kategorien, kontext)
+        if teil:
+            return teil
     if stelle.artefakt == "Deck":
         return befund(
             "warnung", f"{gefunden!r} zählt Äußerungen einer Kategorie.",
             "Das Ergebnisdokument nennt Äußerungen nur als Gesamtzahl. Befunde "
             "stehen als 'X von N Personen'.")
     return None
+
+
+def _in_kopfdaten(absatz: str, treffer) -> bool:
+    """Erkennt zwei Zeilen mit Kopfdaten: „Stand: 5“ und „Aussagen: 23“."""
+    return "\n" in treffer.group(0) and \
+        bool(re.match(r"\s*[:\d]", absatz[treffer.end():]))
 
 
 def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
@@ -1530,10 +1717,15 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
             x, n = int(treffer.group(1)), int(treffer.group(2))
             gefunden = " ".join(treffer.group(0).split())
             einheiten = RE_EINHEITEN.match(absatz, treffer.start(2))
-            if einheiten and n == kontext["einheiten"] and \
-                    _bezug_der_einheitenzahl(stelle, absatz, einheiten,
-                                             kontext["namen"])[1] in IM_SATZ:
-                # „9 von 32 Äußerungen in 1.1“ prüft _pruefe_einheitenzahl.
+            if einheiten and not _in_kopfdaten(absatz, einheiten):
+                # „3 von 9 Äußerungen in 1.1“ prüft _pruefe_einheitenzahl.
+                continue
+            andere = RE_ANDERE_EINHEIT.match(absatz, treffer.end())
+            if andere:
+                befunde.append(K.Befund(
+                    "zaehl", "warnung", stelle.ort,
+                    f"{(gefunden + andere.group(0))!r} zählt keine Personen und "
+                    "ist nicht gegengeprüft.", "Prüfe beide Zahlen von Hand."))
                 continue
             if n != n_personen:
                 gruppe, hinweis = _gruppen_bezugsgroesse(
@@ -1562,7 +1754,8 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
                     f"Bezugsgröße {gefunden!r} weicht von N = {n_personen} ab.",
                     "Im ganzen Dokument gilt dieselbe Bezugsgröße. Zulässige "
                     "Ausnahmen: die Größe einer im Umfeld genannten "
-                    "Perspektivgruppe und Zahlen in einem Delta-Abschnitt."))
+                    "Perspektivgruppe und Zahlen in einem Delta-Abschnitt. Zählt "
+                    f"die Angabe Äußerungen, schreibe „{gefunden} Äußerungen“."))
                 continue
             if x > n:
                 befunde.append(K.Befund(
@@ -1587,9 +1780,7 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
             roh = treffer.group(1).replace(".", "")
             if not roh.isdigit():
                 continue
-            if "\n" in treffer.group(0) and \
-                    re.match(r"\s*[:\d]", absatz[treffer.end():]):
-                # Zwei Zeilen mit Kopfdaten: „Stand: 5“ und „Aussagen: 23“.
+            if _in_kopfdaten(absatz, treffer):
                 continue
             befund = _pruefe_einheitenzahl(stelle, absatz, treffer, kontext)
             if befund and befund.blockierend and delta:
