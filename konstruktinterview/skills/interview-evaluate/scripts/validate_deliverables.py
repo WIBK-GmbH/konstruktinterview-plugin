@@ -344,6 +344,31 @@ RE_GLIEDERUNG = re.compile(r"[\W_]*\d+(?:\.\d{1,2})?\.\s+")
 # Fundorte einer Kategorie im selben Satz wie die Äußerungszahl
 IM_SATZ = ("davor", "dahinter")
 RE_KENNUNG_IM_TEXT = re.compile(r"\bP\d{2}\b")
+# „P01“, „Interview 3“, „Interview Nr. 3“, „3. Interview“ und „Person 4“ neben
+# einem Zitat, nicht „Interview 45 Minuten“ und „Interview 12. März“
+RE_PERSONENANGABE = re.compile(
+    r"\bP[ .-]?\d{2}\b|\b\d{1,2}\. ?Interview\b"
+    r"|\b(?:Interview(?:nummer)?|Person|Befragte[rn]?)[ -]?(?:(?:Nr\.|Nummer|#) ?)?"
+    r"\d{1,3}\b(?![.,:]\d|\. ?(?:Jan|Feb|März|Apr|Mai|Jun|Jul|Aug|Sep|Okt|Nov|Dez)"
+    r"| ?(?:%|(?:Min|Std|Stunden|Tage|Wochen|Monate|Jahre|Uhr|[Mm]al\b|Seiten|Fragen"
+    r"|Prozent|von\b|Personen)))")
+RE_PERSONENBEREICH = re.compile(
+    r"\b(?:P|(?:Interviews?|Personen) )0*(\d{1,3}) ?(?:bis|[–—-]) ?P?0*(\d{1,3})\b")
+# Wörter, die neben einem Gruppennamen nur die Herkunft eines Zitats angeben:
+# „aus der Fertigung“, „Stimme aus der Fertigung“, „so die Fertigung“
+HERKUNFTSWORT = frozenset(
+    "o aus der die das dem den des ein eine einer eines einem einen vom von im in bei "
+    "beim so laut und oder sowie auch dazu hierzu sich es heißt gruppe perspektivgruppe "
+    "perspektive sicht stimme stimmen zitat zitate ton original äußerung äußerungen "
+    "aussage aussagen einschätzung einschätzungen beispiel person personen interview "
+    "interviews gespräch befragte befragter befragten teilnehmende teilnehmenden "
+    "mitarbeiter mitarbeiterin mitarbeitende mitarbeitenden beschäftigte beschäftigter "
+    "beschäftigten kollege kollegin kollegen mitglied bereich abteilung team quelle "
+    "herkunft sagt sagte sagen sagten meint meinte meinen berichtet berichtete berichten "
+    "erklärt erklärte erklären betont betonte betonen beschreibt beschrieb beschreiben "
+    "schildert schilderte schildern formuliert formulierte formulieren äußert äußerte "
+    "äußern kritisiert kritisierte kritisieren nennt nannte nennen fordert forderte "
+    "fordern wünscht wünschte wünschen".split())
 # Bewertungsmarker vor einem Zitat, etwa „+  „…“.
 RE_ZITATMARKER = re.compile(r"^\s*([+\-o>])\s{1,3}(?=[„\"»‹])")
 # Dasselbe am Ende des Texts vor einem Zitat, auch fett oder in eigener Zelle.
@@ -2403,10 +2428,215 @@ def _zitate_der_stelle(stelle: Stelle):
             in zip(zitatspannen(absatz), _zitatmarker(absatz))]
 
 
+def _gruppenmuster(gruppen: dict) -> list[tuple[re.Pattern, str]]:
+    """Suchmuster je Perspektivgruppe, der längere Name zuerst.
+
+    „Vertrieb“ steht auch für die Gruppe „Verwaltung und Vertrieb“,
+    „Fertigungsmitarbeiter“ für „Fertigung“.
+    """
+    namen = {teil: gruppe for gruppe in gruppen
+             for teil in re.split(r" (?:und|&) | ?[/,] ?", K.normtext(gruppe)) if teil}
+    namen.update({K.normtext(gruppe): gruppe for gruppe in gruppen})
+    endung = (r"(?:s|es|n|en|s?-?(?:mitarbeit|beschäftigt|kolleg|team|bereich"
+              r"|abteilung|ebene)\w*)?")
+    return [(re.compile(rf"(?<!\w){re.escape(name)}{endung}(?!\w)",
+                        re.IGNORECASE if len(name) > 3 else 0), gruppe)
+            for name, gruppe in sorted(namen.items(), key=lambda e: -len(e[0]))]
+
+
+def _personenangaben(text: str, n: int) -> list[str]:
+    """Personenkennungen und Interviewnummern im Text.
+
+    „P01 bis P14“ nennt keine einzelne Person, wenn es alle Befragten umfasst.
+    """
+    text = RE_PERSONENBEREICH.sub(
+        lambda t: " " if int(t[2]) - int(t[1]) + 1 >= n else t[0], K.normtext(text))
+    return list(dict.fromkeys(t[0] for t in RE_PERSONENANGABE.finditer(text)))
+
+
+def _herkunft(text: str, muster, n: int) -> tuple[list[str], bool]:
+    """Perspektivgruppen im Text und ob er nur die Herkunft eines Zitats angibt.
+
+    „aus der Fertigung“ und „Fertigung, P01“ geben nur die Herkunft an, „Die
+    Fertigung trägt den Umzug“ sagt mehr.
+    """
+    rest = K.normtext(text)
+    personen = _personenangaben(rest, n)
+    for person in personen:
+        rest = rest.replace(person, " ")
+    gruppen: list[str] = []
+    for ausdruck, gruppe in muster:
+        rest, anzahl = ausdruck.subn(" ", rest)
+        if anzahl and gruppe not in gruppen:
+            gruppen.append(gruppe)
+    return gruppen, bool(personen or gruppen) and not re.search(r"\d", rest) and all(
+        wort in HERKUNFTSWORT for wort in re.findall(r"[^\W\d_]+", rest.casefold()))
+
+
+def _hat_text(text: str) -> bool:
+    """Prüft, ob außer Satzzeichen und Bewertungsmarkern etwas dasteht."""
+    return bool(re.search(r"\w", re.sub(r"\bo\b|_", "", text)))
+
+
+def _angaben_am_zitat(text: str, dahinter: bool) -> list[str]:
+    """Teile des Texts vor oder hinter einem Zitat, die sich auf es beziehen können.
+
+    Der erste Eintrag ist der Satz direkt am Zitat. Dazu kommen die Angaben in
+    einer Klammer am Zitat und die übrigen Zellen der Tabellenzeile.
+    """
+    zeilen = [zeile for zeile in text.split("\n") if _hat_text(zeile)]
+    if not zeilen:
+        return []
+    zeile = zeilen[0 if dahinter else -1]
+    zellen = [zelle for zelle in zeile.split("|") if _hat_text(zelle)]
+    zelle = zellen[0 if dahinter else -1]
+    klammer = re.match(r"\W*?[(\[]([^()\[\]]*)[)\]]", zelle) if dahinter \
+        else re.search(r"[(\[]([^()\[\]]*)[)\]]\W*$", zelle)
+    saetze = [satz for satz in re.split(r"[.!?](?:\s+|$)", zelle) if _hat_text(satz)]
+    return [saetze[0 if dahinter else -1],
+            *(re.split(r"[,;/]", klammer.group(1)) if klammer else ()),
+            *(zellen if len(zellen) > 1 or "|" in zeile else ())]
+
+
+def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
+                         verborgen: list[tuple[str, str]]) -> list[K.Befund]:
+    """Meldet Personen und Perspektivgruppen, die neben einem Zitat stehen.
+
+    Der Text innerhalb der Anführungszeichen allein genügt nicht: „…“ (P01) und
+    „…“ (Fertigung) ordnen das Zitat ebenso zu. Eine Personenangabe ist im
+    Ergebnisdokument auf der ganzen Folie ein Fehler. Eine Perspektivgruppe darf
+    der Rahmentext nennen; ein Fehler ist sie nur, wenn die Angabe am Zitat,
+    die Zeile davor oder dahinter oder die Überschrift nichts anderes aussagt.
+    Nennt der Satz am Zitat die Gruppe in anderem Zusammenhang, entscheidet ein
+    Mensch.
+    """
+    n = kontext["n"]
+    muster = _gruppenmuster(kontext["registry"] or {})
+    # Heißt eine Kategorie wie eine Gruppe, ist die Überschrift mehrdeutig.
+    mehrdeutig = {K.normtext(str(k["bezeichnung"] or "")).casefold()
+                  for k in kontext["mappe"]["katsys"]}
+    befunde: list[K.Befund] = []
+    gemeldet: set[tuple] = set()
+
+    def spannen(text):
+        return [(start - 1, start + len(inhalt) + 1)
+                for start, inhalt, _ in zitatspannen(text)
+                if len(" ".join(inhalt.split())) >= ZITAT_MINDESTLAENGE]
+
+    def melde(ort, seite, text, eindeutig):
+        gruppen, nur = _herkunft(text, muster, n)
+        for gruppe in gruppen:
+            sicher = nur and eindeutig \
+                and K.normtext(gruppe).casefold() not in mehrdeutig
+            if (ort, gruppe, True) in gemeldet or (ort, gruppe, sicher) in gemeldet:
+                continue
+            gemeldet.update({(ort, gruppe, sicher), (seite, gruppe)})
+            befunde.append(K.Befund(
+                "zitat", "fehler" if sicher else "warnung", ort,
+                f"Neben dem Zitat steht die Perspektivgruppe {gruppe!r}.",
+                ("Zitate stehen ohne Angabe der Gruppe. Entferne sie. Fundstelle: "
+                 if sicher else "Gibt sie an, von wem das Zitat stammt, entferne "
+                 "sie. Fundstelle: ") + " ".join(text.split())[:80]))
+
+    def melde_person(stelle, text, wo):
+        # Auf einer Folie meldet die Schleife unten jede Personenangabe.
+        if not stelle.seite and _personenangaben(text, n):
+            befunde.append(K.Befund(
+                "zitat", "fehler", stelle.ort,
+                f"Die {wo} dem Zitat nennt die Person, von der es stammt.",
+                "Entferne die Angabe: " + " ".join(text.split())[:80]))
+
+    def ohne_kategorien(text):
+        for _, anfang, ende in _genannte_kategorien(text, kontext["namen"]):
+            text = text[:anfang] + " " * (ende - anfang) + text[ende:]
+        return re.sub(r"(?m)^([\W_]*)\d+(?:\.\d+)*\.?(?=\s)", r"\1", text)
+
+    seiten = {stelle.seite for stelle in stellen
+              if stelle.seite and spannen(stelle.absatz)}
+    for stelle in stellen:
+        zitate = spannen(stelle.absatz)
+        aussen = ohne_zitate(stelle.absatz, ZITAT_MINDESTLAENGE)
+        # Ein kurzer Text in Anführungszeichen kann Begriff oder Zitat sein.
+        kurz = not zitate and bool(zitatspannen(stelle.absatz))
+        for person in _personenangaben(aussen, n) if zitate or kurz or stelle.seite \
+                else ():
+            am_zitat = zitate or stelle.seite in seiten
+            befunde.append(K.Befund(
+                "zitat", "fehler" if am_zitat else "warnung", stelle.ort,
+                (f"Neben dem Zitat steht die Personenangabe {person!r}."
+                 if zitate or kurz
+                 else f"Die Folie nennt die Personenangabe {person!r}"
+                 + (" und ein Zitat." if am_zitat else ".")),
+                "Zitate und Befunde stehen im Ergebnisdokument ohne Personenkennung "
+                "und Interviewnummer. Entferne die Angabe."))
+        aussen = ohne_kategorien(aussen)
+        davor = "\n".join(stelle.davor)
+        vorige = spannen(davor)
+        if not zitate:
+            nur = _herkunft(aussen, muster, n)[1]
+            if nur and vorige and not _hat_text(davor[vorige[-1][1]:]):
+                melde(stelle.ort, stelle.seite, aussen, True)
+                melde_person(stelle, aussen, "Zeile hinter")
+            continue
+        titel = ohne_kategorien(stelle.titel)
+        if _herkunft(titel, muster, n)[1]:
+            melde(stelle.ort, stelle.seite, titel, True)
+            melde_person(stelle, titel, "Überschrift über")
+        grenzen = [0, *(g for spanne in zitate for g in spanne), len(aussen)]
+        for index in range(0, len(grenzen), 2):
+            zwischen = aussen[grenzen[index]:grenzen[index + 1]]
+            for dahinter in (True, False):
+                if index == 0 and dahinter or index == len(grenzen) - 2 and not dahinter:
+                    continue
+                satz, *teile = _angaben_am_zitat(zwischen, dahinter) or [""]
+                for teil in (*(t for t in teile if _herkunft(t, muster, n)[1]), satz):
+                    melde(stelle.ort, stelle.seite, teil, True)
+        if not _hat_text(aussen[:zitate[0][0]]):
+            # Die Zeile über dem Zitat: „Fertigung“ oder „Die Fertigung sagt:“
+            zeilen = list(davor)
+            for anfang, ende in vorige:
+                zeilen[anfang:ende] = "\0" * (ende - anfang)
+            zeile = next((z for z in reversed(ohne_kategorien(
+                "".join(zeilen)).split("\n")) if "\0" not in z and _hat_text(z)), "")
+            if zeile.rstrip(" *_").endswith(":") or _herkunft(zeile, muster, n)[1]:
+                melde(stelle.ort, stelle.seite, zeile, True)
+                if zeile.strip() != titel.strip():
+                    melde_person(stelle, zeile, "Zeile über")
+    # Eigene Textfelder neben dem Zitat: Ob das Feld zum Zitat gehört, zeigt erst
+    # die Folie.
+    for stelle in stellen:
+        if stelle.seite in seiten and stelle.form_text.strip() == stelle.absatz.strip():
+            text = ohne_kategorien(stelle.absatz)
+            gruppen, nur = _herkunft(text, muster, n)
+            if nur and not all((stelle.seite, g) in gemeldet for g in gruppen):
+                melde(stelle.ort, stelle.seite, text, False)
+    for ort, text in verborgen:
+        folie = re.match(r"Folie (\d+) \(", ort)
+        am_zitat = bool(folie) and int(folie.group(1)) in seiten
+        for person in _personenangaben(text, n):
+            befunde.append(K.Befund(
+                "zitat", "fehler" if am_zitat else "warnung", ort,
+                f"Der Text nennt die Personenangabe {person!r}.",
+                "Er geht mit der Datei an den Auftraggeber"
+                + (" und die Folie enthält ein Zitat" if am_zitat else "")
+                + ". Entferne die Angabe."))
+        for satz in re.split(r"[.!?]\s+|\n", text) if am_zitat else ():
+            if _herkunft(satz, muster, n)[1] or re.search(
+                    r"\b(?:zitat|o-ton)", satz, re.IGNORECASE):
+                melde(ort, None, satz, False)
+    return befunde
+
+
 def gate_zitat(stellen: list[Stelle], kontext: dict,
                quellenarten: dict | None,
-               zitatregistry: dict | None = None) -> list[K.Befund]:
-    befunde: list[K.Befund] = []
+               zitatregistry: dict | None = None,
+               verborgen: list[tuple[str, str]] = ()) -> list[K.Befund]:
+    """Gleicht jedes Zitat mit der Arbeitsmappe ab und prüft Marker und Herkunft.
+
+    ``verborgen`` sind die Texte der Präsentation außerhalb der Folien, siehe
+    ``verborgene_texte_aus_pptx``.
+    """
+    befunde = _herkunft_der_zitate(stellen, kontext, verborgen)
     pool_alle = kontext["pool"]
     pool_stern = [e for e in pool_alle if e["stern"]]
     gruppennamen = [n for n in (kontext["registry"] or {}) if len(n) > 3]
@@ -3143,7 +3373,8 @@ def main(argv=None) -> int:
         if "zaehl" in aktiv or args.gate == "alle":
             befunde += gate_zaehl(stellen, kontext)
         if "zitat" in aktiv or args.gate == "alle":
-            befunde += gate_zitat(stellen, kontext, quellenarten, zitatregistry)
+            befunde += gate_zitat(stellen, kontext, quellenarten, zitatregistry,
+                                  verborgen)
         if "konsistenz" in aktiv or args.gate == "alle":
             befunde += gate_konsistenz(stellen, kontext, glossar)
         if "kongruenz" in aktiv or args.gate == "alle":
