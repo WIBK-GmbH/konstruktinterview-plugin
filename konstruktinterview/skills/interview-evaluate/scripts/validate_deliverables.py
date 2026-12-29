@@ -150,6 +150,12 @@ ZULÄSSIGE ABWEICHUNGEN VON DER BEZUGSGRÖSSE
   früheren Standes in einem Delta-Kontext, erkennbar am Wort „Delta“ in der
   ersten Zeile des Folientitels oder in der Abschnittsüberschrift. Das Wort im
   übrigen Text hebt die Prüfung nicht auf.
+
+ZAHLEN IN ZITATEN
+  Zähl-Gate und Kongruenz-Lint lassen den Text wörtlicher Zitate aus (ab 10
+  Zeichen; diese Zitate prüft das Zitat-Gate). „3 von 5 Kolleginnen“ im Zitat
+  ist keine Bezugsgröße der Auswertung, und ein Gruppenname im Zitat
+  rechtfertigt keine abweichende Bezugsgröße.
 """
 
 GATES = ("zaehl", "zitat", "kongruenz", "anonym", "konsistenz", "wortlaut", "alle")
@@ -170,10 +176,15 @@ RE_ZITAT_GUILLEMET = re.compile(r"»([^»«]+)«|‹([^‹›]+)›")
 RE_ZITAT_GERADE = re.compile(
     r"(?:(?<![\w.,;!?)\]])\"|\"(?![\s.,;:!?)\]]|$))([^\"]{10,})\"")
 RE_DELTA = re.compile(r"\bdelta\b", re.IGNORECASE)
+# Punkte gelten nur als Tausendertrennung. Die Gliederungsnummer in
+# „3. Aussagen im Überblick“ oder „1.1 Aussagen zum Stand“ ist keine Anzahl.
 RE_EINHEITEN = re.compile(
-    r"(\d[\d.]*)\s*(?:codierte\s+)?(Äußerungen|Aussagen|Codiereinheiten)",
-    re.IGNORECASE)
+    r"(?<![\d.])(\d{1,3}(?:\.\d{3})+|\d+)\s*(?:codierte\s+)?"
+    r"(Äußerungen|Aussagen|Codiereinheiten)", re.IGNORECASE)
 RE_KENNUNG_IM_TEXT = re.compile(r"\bP\d{2}\b")
+# Kürzere Texte in Anführungszeichen sind Begriffe, keine Zitate. Das
+# Zitat-Gate prüft sie nicht, das Zähl-Gate liest sie als eigenen Text.
+ZITAT_MINDESTLAENGE = 10
 
 ZAHLWOERTER = [
     "beide", "beiden", "alle drei", "alle vier", "zu zweit", "zu dritt",
@@ -277,8 +288,11 @@ def ungepruefte_anfuehrung(text: str) -> str | None:
     return None
 
 
-def ohne_zitate(text: str) -> str:
+def ohne_zitate(text: str, mindestlaenge: int = 0) -> str:
     """Blendet Zitate aller Anführungsarten aus, für Prüfungen außerhalb von Zitaten.
+
+    Mit ``mindestlaenge`` bleiben kürzere Texte in Anführungszeichen stehen.
+    Die Positionen im Text ändern sich nicht.
 
     Ausgeblendet wird über die Fundstelle, nicht über den Text: Ein kurzer
     Zitatinhalt, der zufällig auch außerhalb des Zitats vorkommt, würde sonst
@@ -286,6 +300,8 @@ def ohne_zitate(text: str) -> str:
     """
     zeichen = list(text)
     for start, inhalt, _ in zitatspannen(text):
+        if len(inhalt.strip()) < mindestlaenge:
+            continue
         for index in range(start, start + len(inhalt)):
             zeichen[index] = " "
     return "".join(zeichen)
@@ -601,16 +617,17 @@ def _kategorien_im_umfeld(stelle: Stelle, bekannte) -> list[str]:
     return []
 
 
-def _kategorien_der_zaehlzeile(stelle: Stelle, beginn: int,
+def _kategorien_der_zaehlzeile(stelle: Stelle, vorspann: str,
                                bekannte) -> tuple[list[str], bool]:
     """Kategorien, zu denen eine Zählzeile gehört, und ob das eindeutig ist.
 
     Eine Karte des Kategorienüberblicks enthält mehrere Unterkategorien, je mit
-    eigener Zählzeile. Es gilt deshalb die Nummer davor in derselben Zeile,
+    eigener Zählzeile. ``vorspann`` ist der Text des Absatzes vor der
+    Zählzeile. Es gilt die Nummer davor in derselben Zeile,
     sonst die nächste vorangehende Zeile, die mit einer Nummer beginnt. Erst
     ohne solche Zeile zählen die Nummern im weiteren Umfeld.
     """
-    zeilen = stelle.davor + (stelle.absatz[:beginn].splitlines() or [""])
+    zeilen = stelle.davor + (vorspann.splitlines() or [""])
     fruehere = list(RE_ZAEHLZEILE.finditer(zeilen[-1]))
     if fruehere:
         schnitt = fruehere[-1].end()
@@ -629,11 +646,16 @@ def _kategorien_der_zaehlzeile(stelle: Stelle, beginn: int,
 
 
 def _umfeld(stelle: Stelle) -> str:
-    """Absatz, Formkontext und, bei Folien, der Text der ganzen Folie."""
+    """Absatz, Formkontext und, bei Folien, der Text der ganzen Folie.
+
+    Zitate bleiben außen vor: Ein Gruppenname, den eine befragte Person nennt,
+    erklärt keine Bezugsgröße.
+    """
     teile = [stelle.absatz, stelle.form_text]
     if stelle.seite:
         teile.append(stelle.seite_text)
-    return "\n".join(teile).casefold()
+    return "\n".join(ohne_zitate(teil, ZITAT_MINDESTLAENGE)
+                     for teil in teile).casefold()
 
 
 def _delta_kontext(stelle: Stelle) -> bool:
@@ -665,6 +687,12 @@ def _gruppen_bezugsgroesse(stelle: Stelle, gruppen: dict, nenner: int) -> str | 
 
 
 def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
+    """Vergleicht die Zahlen der Artefakte mit der Arbeitsmappe.
+
+    Zahlen in wörtlichen Zitaten beschreiben die Erfahrung der Befragten, nicht
+    die Auswertung. Sie bleiben außen vor; ob das Zitat stimmt, prüft das
+    Zitat-Gate.
+    """
     befunde: list[K.Befund] = []
     bekannte = set(kontext["kategorien"])
     n_personen = kontext["n"]
@@ -673,7 +701,7 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
     gruppen = kontext["registry"] or {}
 
     for stelle in stellen:
-        absatz = stelle.absatz
+        absatz = ohne_zitate(stelle.absatz, ZITAT_MINDESTLAENGE)
         verbraucht = []
         delta = _delta_kontext(stelle)
 
@@ -725,7 +753,7 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
                     "Die Zählzeile verletzt max(a, b, c, d) <= X <= N.", gefunden))
 
             kandidaten, eindeutig = _kategorien_der_zaehlzeile(
-                stelle, treffer.start(), bekannte)
+                stelle, absatz[:treffer.start()], bekannte)
             passend = [k for k in kandidaten
                        if all(ebene3[k][s] == ist[s]
                               for s in ("personen", "+", "-", "o", ">"))]
@@ -813,7 +841,7 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
                     f"Die genannte Zahl {treffer.group(0)!r} entspricht nicht der "
                     f"Zeilenzahl im Sheet Aussagen ({kontext['einheiten']})."))
 
-        ausserhalb = ohne_zitate(absatz)
+        ausserhalb = ohne_zitate(stelle.absatz)
         if re.search(r"\d\s*(%|Prozent)", ausserhalb):
             befunde.append(K.Befund(
                 "zaehl", "warnung", stelle.ort,
@@ -1103,7 +1131,7 @@ def gate_zitat(stellen: list[Stelle], kontext: dict,
                 "Text dahinter ist nicht geprüft.",
                 f"Setze Zitate paarig in „…“. Fundstelle: {ungeprueft[:60]}"))
         for zitat, marker, art in _zitate_der_stelle(stelle):
-            if len(zitat) < 10:
+            if len(zitat) < ZITAT_MINDESTLAENGE:
                 continue
             kurz = zitat if len(zitat) <= 60 else zitat[:57] + "..."
             zitat_norm = K.normtext(zitat)
@@ -1390,7 +1418,8 @@ def gate_kongruenz(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
     befunde: list[K.Befund] = []
     n_personen = kontext["n"]
     for stelle in stellen:
-        absatz = stelle.absatz
+        # Zitate ändern sich bei einem Datenupdate nicht.
+        absatz = ohne_zitate(stelle.absatz, ZITAT_MINDESTLAENGE)
         unten = absatz.casefold()
         zahlen = [(int(t.group(1)), int(t.group(2))) for t in RE_VON.finditer(absatz)]
         if not zahlen:
@@ -1401,7 +1430,7 @@ def gate_kongruenz(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
                     "kongruenz", "warnung", stelle.ort,
                     f"Zahlwort {wort!r} steht neben einer Zahlenangabe.",
                     "Nach einem Datenupdate wird die Ziffer ersetzt und der Satz "
-                    f"drumherum nicht mitgelesen: {absatz[:110]!r}"))
+                    f"drumherum nicht mitgelesen: {stelle.absatz[:110]!r}"))
         for x, n in zahlen:
             if n != n_personen:
                 continue
