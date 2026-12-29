@@ -219,7 +219,8 @@ Warnung.
 Nennt ein Satz mehrere Zahlen, gilt die Kategorie der vorigen Zahl weiter, bis
 der Satz eine andere Kategorie nennt oder von der ganzen Arbeitsmappe spricht,
 etwa mit „insgesamt“, „in der Arbeitsmappe“ oder „über alle Kategorien“. Eine
-Verneinung gilt nur für ihre eigene Zahl.
+Verneinung gilt nur für ihre eigene Zahl. Nennt der Satz neben ihr eine Bewertung
+ohne „nicht“, zählt nur diese: „positiv und nicht negativ“ meint die positiven.
 
 | Beispiel (neun Äußerungen in 1.1, davon drei negativ) | Ergebnis |
 |---|---|
@@ -231,6 +232,9 @@ Verneinung gilt nur für ihre eigene Zahl.
 | „2 negative Äußerungen in 1.1 betreffen den Zeitplan.“ | Warnung: Das Gate wertet die Einschränkung nicht aus |
 | „In 1.1 stehen 4 weitere Äußerungen.“ | Warnung: Die 4 ist nicht gegengeprüft |
 | „In 1.1 sind 6 Äußerungen nicht negativ und 3 Äußerungen negativ.“ | wie das erste Beispiel |
+| „In 1.1 sind 3 Äußerungen negativ und nicht positiv.“ | wie das erste Beispiel |
+| „In 1.1 sind 3 Äußerungen nicht positiv und negativ.“ | Warnung: Der Satz lässt offen, was „nicht“ ausschließt |
+| „In 1.1 sind 3 negative Äußerungen und 2 negative Äußerungen in 1.2.“ (1.2: zwei negativ) | wie das erste Beispiel |
 | „In 1.1 sind 3 Äußerungen negativ, in der Arbeitsmappe sind 3 Äußerungen negativ.“ | Fehler: Die zweite 3 gilt für alle Kategorien |
 | „In 1.1 sind 3 Äußerungen negativ, in 1.2 sind es 2 Äußerungen.“ (1.2: sieben Äußerungen, zwei negativ) | Warnung: Nenne die Bewertung bei jeder Zahl |
 
