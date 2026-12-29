@@ -194,18 +194,30 @@ RE_DELTA = re.compile(r"\bdelta\b", re.IGNORECASE)
 RE_EINHEITEN = re.compile(
     r"(?<![\d.])(\d{1,3}(?:\.\d{3})+|\d+)\s*(?:codierte\s+)?"
     r"(Äußerungen|Aussagen|Codiereinheiten)", re.IGNORECASE)
-# „9 von “ oder „9 von den “ direkt vor einer Äußerungszahl
-RE_ANTEIL = re.compile(r"(\d+)\s+von\s+(?:(?:den|insgesamt|allen)\s+)*$")
-# Wort direkt vor der Zahl, das sie als Gesamtzahl kennzeichnet
-RE_GESAMTZAHL = re.compile(
-    r"\b(?:von|aus|der|den|die|alle[nr]?|sämtliche[nr]?)\s+(?:insgesamt\s+)?$",
-    re.IGNORECASE)
+# „9 von “, „9 von den “ oder „9 der “ direkt vor einer Äußerungszahl
+RE_ANTEIL = re.compile(
+    r"(\d+)\s+(?:von|aus|der)\s+(?:(?:den|insgesamt|allen)\s+)*$", re.IGNORECASE)
+# Wort direkt vor der Zahl, das sie als Gesamtzahl kennzeichnen kann:
+# „ein Drittel der 32“, „von den 32“, „die 32“
+RE_VOR_GESAMTZAHL = re.compile(
+    r"\b(?:(?P<genitiv>der|aller|sämtlicher)|(?P<artikel>die|alle|sämtliche)"
+    r"|von|aus|den|allen|sämtlichen)\s+(?P<insgesamt>insgesamt\s+)?$", re.IGNORECASE)
+# „besteht aus 32 Äußerungen“ und „eine Anzahl von 32 Äußerungen“ nennen keinen Anteil.
+RE_ANZAHL_VON = re.compile(
+    r"\b(?:besteh\w+|(?:An)?zahl|Summe|Umfang|Menge)\s+(?:von|aus)\s+"
+    r"(?:(?:den|insgesamt)\s+)*$", re.IGNORECASE)
 # Wort, das eine Zahl auf jede genannte Kategorie einzeln bezieht
 RE_JE_KATEGORIE = re.compile(r"\b(?:je|jeweils|pro|jede[rns]?|sowohl)\b", re.IGNORECASE)
 KATEGORIEWORT = r"(?:(?:Unter|Haupt|Ober)?kategorien?\s+)?"
 # „9 Äußerungen auf 1.1“: Text zwischen der Zahl und der Kategorie dahinter
 RE_DIREKT_DAHINTER = re.compile(
     rf"\s*(?:auf|in|bei|unter|zu|für)\s+(?:(?:die|der|den)\s+)?{KATEGORIEWORT}",
+    re.IGNORECASE)
+# „Alle 32 Äußerungen liegen in 1.1“, nicht „… betreffen vor allem 1.1“
+RE_ZUORDNUNG = re.compile(
+    r"\s*(?:liegen|stehen|sind|wurden|fallen|entfallen|gehören|betreffen|stammen"
+    r"|kommen|finden\s+sich|verteilen\s+sich)(?:\s+(?:alle|ausschließlich|nur|allein))?"
+    rf"(?:\s+(?:auf|in|unter|zu|aus))?\s+(?:(?:die|der|den)\s+)?{KATEGORIEWORT}",
     re.IGNORECASE)
 RE_AUFZAEHLUNG = re.compile(
     rf"\s*(?:,|und|sowie|oder|/|&)\s*{KATEGORIEWORT}", re.IGNORECASE)
@@ -216,6 +228,8 @@ HAUPTNUMMER = r"\d+\b(?![.,]\d)(?!\s+(?:von\s+\d|\w*" \
 RE_HAUPTKATEGORIE = re.compile(
     rf"\b(?:Haupt|Ober)?kategorien?\s+({HAUPTNUMMER}"
     rf"(?:\s*(?:,|und|sowie|oder|bis|–|-|/|&)\s*{HAUPTNUMMER})*)", re.IGNORECASE)
+# Fundorte einer Kategorie im selben Satz wie die Äußerungszahl
+IM_SATZ = ("davor", "dahinter")
 RE_KENNUNG_IM_TEXT = re.compile(r"\bP\d{2}\b")
 # Bewertungsmarker vor einem Zitat, etwa „+  „…“.
 RE_ZITATMARKER = re.compile(r"^\s*([+\-o>])\s{1,3}(?=[„\"»‹])")
@@ -1019,8 +1033,12 @@ def _aufzaehlung(text: str, funde: list) -> list:
     return ergebnis
 
 
-def _kategorien_im_satz(satz: str, position: int, bekannte) -> tuple[list, str]:
-    """Kategorien der Äußerungszahl an ``position`` und der Text dazwischen.
+def _kategorien_im_satz(satz: str, position: int,
+                        bekannte) -> tuple[list, str, str]:
+    """Kategorien der Äußerungszahl an ``position``.
+
+    Rückgabe: Kategorien, ihre Stellung zur Zahl (``davor`` oder ``dahinter``)
+    und der Text dazwischen.
 
     Die Äußerungszahlen teilen den Satz in Abschnitte. Eine Kategorie mit
     Präposition direkt hinter der Zahl geht vor („9 Äußerungen in 1.1“), dann
@@ -1028,7 +1046,7 @@ def _kategorien_im_satz(satz: str, position: int, bekannte) -> tuple[list, str]:
     schon zur vorigen Zahl gehört, zählt für die nächste nicht mehr.
     """
     zahlen = [t.span() for t in RE_EINHEITEN.finditer(satz)]
-    ergebnis: tuple[list, str] = ([], "")
+    ergebnis: tuple[list, str, str] = ([], "", "")
     frei = 0
     for i, (anfang, ende) in enumerate(zahlen):
         naechste = zahlen[i + 1][0] if i + 1 < len(zahlen) else len(satz)
@@ -1039,26 +1057,26 @@ def _kategorien_im_satz(satz: str, position: int, bekannte) -> tuple[list, str]:
         direkt = hinten and RE_DIREKT_DAHINTER.fullmatch(danach[:hinten[0][1]]) \
             and not any(fund[0].startswith(f"{hinten[0][0]}.") for fund in vorn)
         if hinten and (direkt or not vorn):
-            ergebnis = hinten, danach[:hinten[0][1]]
+            ergebnis = hinten, "dahinter", danach[:hinten[0][1]]
             frei = ende + hinten[-1][2]
         else:
-            ergebnis = vorn, davor[vorn[-1][2]:] if vorn else ""
+            ergebnis = vorn, "davor", davor[vorn[-1][2]:] if vorn else ""
         if anfang == position:
             break
-    funde, zwischen = ergebnis
+    funde, stellung, zwischen = ergebnis
     genannt = list(dict.fromkeys(fund[0] for fund in funde))
     # „In Kategorie 1 hat 1.1 9 Äußerungen“ meint nur die Unterkategorie.
     return [k for k in genannt if not any(
-        a.startswith(f"{k}.") for a in genannt)], zwischen
+        a.startswith(f"{k}.") for a in genannt)], stellung, zwischen
 
 
 def _bezug_der_einheitenzahl(stelle: Stelle, absatz: str, treffer,
                              bekannte) -> tuple[list[str], str, str]:
     """Kategorien, die eine Äußerungszahl beschreibt.
 
-    Rückgabe: Kategorien, Fundort (``satz``, ``zeile``, ``titel`` oder leer) und
-    bei ``satz`` der Text zwischen Kategorie und Zahl. Ohne Kategorie im Satz
-    gilt die nächste Zeile darüber, die mit einer Nummer beginnt, sonst der
+    Rückgabe: Kategorien, Fundort (``davor`` und ``dahinter`` im selben Satz,
+    ``zeile``, ``titel`` oder leer) und bei einem Fund im Satz der Text zwischen
+    Kategorie und Zahl. Ohne Kategorie im Satz gilt die nächste Zeile darüber, die mit einer Nummer beginnt, sonst der
     Titel.
     """
     zeile, davor, danach = _satzkontext(absatz, treffer)
@@ -1066,10 +1084,10 @@ def _bezug_der_einheitenzahl(stelle: Stelle, absatz: str, treffer,
     vorn = RE_SATZENDE.split(absatz[anfang:treffer.start()])[-1]
     hinten = RE_SATZENDE.split(absatz[treffer.end():anfang + len(zeile)])[0]
     vorn = f"{davor}\n{vorn}"
-    kategorien, zwischen = _kategorien_im_satz(
+    kategorien, stellung, zwischen = _kategorien_im_satz(
         f"{vorn}{treffer.group(0)}{hinten}\n{danach}", len(vorn), bekannte)
     if kategorien:
-        return kategorien, "satz", zwischen
+        return kategorien, stellung, zwischen
     for frueher in reversed(stelle.davor + absatz[:anfang].splitlines()):
         kopf = RE_KATZEILE.match(frueher)
         if kopf and kopf.group(1) in bekannte:
@@ -1078,14 +1096,45 @@ def _bezug_der_einheitenzahl(stelle: Stelle, absatz: str, treffer,
     return (list(im_titel), "titel", "") if len(im_titel) == 1 else ([], "", "")
 
 
+def _rolle_der_gesamtzahl(vorspann: str, dahinter: str, fundort: str,
+                          zwischen: str, kategorien: list[str], bekannte) -> str:
+    """Sagt, worauf sich eine Zahl bezieht, die der Gesamtzahl entspricht.
+
+    ``gesamt``: Der Satz nennt sie als Gesamtzahl („ein Drittel der 32
+    Äußerungen“). ``kategorie``: Er schreibt sie der Kategorie zu („die 32
+    Äußerungen in 1.1“). ``unklar``: Beides ist möglich.
+    """
+    wort = RE_VOR_GESAMTZAHL.search(vorspann)
+    if fundort not in IM_SATZ:
+        return "gesamt" if wort and not wort["artikel"] else "unklar"
+    if re.search(r"[,;]", zwischen) and not zwischen.rstrip().endswith(":"):
+        return "gesamt" if wort else "unklar"
+    direkt = fundort == "dahinter" and RE_DIREKT_DAHINTER.fullmatch(zwischen)
+    if fundort == "dahinter" and not direkt and any(
+            fund[0] not in kategorien
+            for fund in _genannte_kategorien(dahinter, bekannte)):
+        return "gesamt" if wort else "unklar"
+    zugeordnet = bool(direkt) or fundort == "davor"
+    if not wort:
+        return "kategorie"
+    if wort["artikel"]:
+        zugeordnet = zugeordnet or bool(RE_ZUORDNUNG.fullmatch(zwischen))
+    elif not RE_ANZAHL_VON.search(vorspann):
+        if wort["genitiv"] and direkt and not wort["insgesamt"]:
+            return "unklar"
+        zugeordnet = bool(direkt) and not wort["insgesamt"]
+    return "kategorie" if zugeordnet else "gesamt"
+
+
 def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
                           kontext: dict) -> K.Befund | None:
     """Prüft eine Äußerungszahl gegen die Gesamtzahl oder die ihrer Kategorie."""
     gesamt = kontext["einheiten"]
     zahl = int(treffer.group(1).replace(".", ""))
     gefunden = " ".join(treffer.group(0).split())
+    bekannte = set(kontext["kategorien"])
     kategorien, fundort, zwischen = _bezug_der_einheitenzahl(
-        stelle, absatz, treffer, set(kontext["kategorien"]))
+        stelle, absatz, treffer, bekannte)
 
     def befund(schwere, text, detail=""):
         return K.Befund("zaehl", schwere, stelle.ort, text, detail)
@@ -1113,15 +1162,16 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
         soll_text = "zusammen " * (len(kategorien) > 1) \
             + f"{sum(je_kategorie)} Äußerungen"
     anteil = RE_ANTEIL.search(vorspann)
-    if anteil and zahl == gesamt and fundort == "satz":
+    if anteil and zahl == gesamt and fundort in IM_SATZ:
         zahl = int(anteil.group(1))
-        gefunden = f"{zahl} von {gefunden}"
+        gefunden = " ".join(absatz[anteil.start():treffer.end()].split())
     elif zahl == gesamt and zahl not in soll:
-        if RE_GESAMTZAHL.search(vorspann):
+        rolle = _rolle_der_gesamtzahl(
+            vorspann, RE_SATZENDE.split(absatz[treffer.end():])[0], fundort,
+            zwischen, kategorien, bekannte)
+        if rolle == "gesamt":
             return None
-        getrennt = re.search(r"[,;]", zwischen) \
-            and not zwischen.rstrip().endswith(":")
-        if fundort != "satz" or getrennt:
+        if rolle == "unklar":
             return None if "gesamt" in teilsatz.casefold() else befund(
                 "warnung",
                 f"{gefunden!r} ist die Gesamtzahl, steht aber bei Kategorie "
@@ -1134,7 +1184,9 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
             "Gilt die Zahl für jede Kategorie einzeln, schreibe „je "
             f"{gefunden}“." if zahl in je_kategorie and len(kategorien) > 1
             and not einzeln else
-            f"Im Sheet Aussagen stehen insgesamt {gesamt} Äußerungen.")
+            f"Im Sheet Aussagen stehen insgesamt {gesamt} Äußerungen."
+            + " Ist die Gesamtzahl gemeint, schreibe „von insgesamt "
+              f"{gesamt} Äußerungen“." * (zahl == gesamt))
     if stelle.artefakt == "Deck":
         return befund(
             "warnung", f"{gefunden!r} zählt Äußerungen einer Kategorie.",
@@ -1247,7 +1299,7 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
             einheiten = RE_EINHEITEN.match(absatz, treffer.start(2))
             if einheiten and n == kontext["einheiten"] and \
                     _bezug_der_einheitenzahl(stelle, absatz, einheiten,
-                                             bekannte)[1] == "satz":
+                                             bekannte)[1] in IM_SATZ:
                 # „9 von 32 Äußerungen in 1.1“ prüft _pruefe_einheitenzahl.
                 continue
             if n != n_personen:

@@ -185,7 +185,13 @@ Gesamtzahl. Nennt der Satz mehrere Kategorien, gilt ihre Summe; mit „je“ ode
 | „In Kategorie 1.1 wurden 32 Äußerungen codiert.“ | Fehler |
 | „Auf 1.1 entfallen 9 von 32 Äußerungen.“ | wie das erste Beispiel |
 | „Kategorie 1.1 ist die größte, insgesamt liegen 32 Äußerungen vor.“ | in Ordnung |
+| „Die 32 Äußerungen in 1.1 zeigen …“ | Fehler: Der Satz schreibt der Kategorie die Gesamtzahl zu |
+| „Ein Drittel der 32 Äußerungen entfällt auf 1.1.“ | in Ordnung |
 | „32 Äußerungen“ unter der Überschrift „1.1 …“ | Warnung: Kennzeichne die Gesamtzahl, etwa mit „insgesamt“ |
+
+Eine Anzahl ohne das Wort „Äußerungen“, „Aussagen“ oder „Codiereinheiten“
+vergleicht das Gate nicht, etwa die 9 in „Von den 32 Äußerungen entfallen 9 auf
+1.1“. Prüfe sie von Hand oder schreibe „9 von 32 Äußerungen“.
 
 **Zahlen in Zitaten zählen nicht mit.** Sagt eine befragte Person „Bei uns sind
 3 von 5 Kolleginnen gegangen“, ist das keine Bezugsgröße der Auswertung. Das
