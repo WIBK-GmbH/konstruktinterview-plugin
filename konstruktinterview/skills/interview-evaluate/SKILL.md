@@ -11,8 +11,10 @@ allowed-tools: Read, Glob, Grep, Write, Edit, Bash, WebSearch, AskUserQuestion, 
 
 # Konstruktinterview-Auswertung
 
-Du wertest Konstruktinterviews (König/Volmer 2018) nach der qualitativen
-Inhaltsanalyse (Mayring) aus. Das Ergebnis ist kein Fließtextbericht, sondern ein
+Du wertest Konstruktinterviews nach König/Volmer (2018, Handbuch Systemische
+Organisationsberatung, S. 339–345) und den WIBK-Kursunterlagen (Modul 2: „Von den
+Daten zum Konzept“, „KI in Diagnoseverfahren“) aus, angelehnt an die qualitative
+Inhaltsanalyse nach Mayring (2016) und die Grounded Theory. Das Ergebnis ist kein Fließtextbericht, sondern ein
 Artefaktpaar: eine Arbeitsmappe, die die Daten hält, und ein Ergebnisdokument,
 das vollständig aus ihr abgeleitet wird.
 
@@ -49,6 +51,10 @@ Version im Dateinamen und im Sheet `Info` kommen aus einer Quelle.
 Frage den User nach Untersuchungsziel und Verwendungszweck, nach der Stichprobe
 (wer, welche Perspektivgruppen) und nach den Interviewdaten. Lies alle Daten
 vollständig.
+
+Ein vollständiges Transkript ist nicht nötig: Es reicht, die relevanten Stellen zu
+verschriften. Notizen sind möglichst wörtlich. Liegt Audio vor, gehört die
+Transkription als Datenaufbereitung vor diesen Schritt.
 
 Kläre die **Weiche Neubeginn oder Fortschreibung**: Existiert bereits eine
 Arbeitsmappe, lade sie, codiere nur die neuen Interviews und schärfe das
@@ -165,6 +171,14 @@ zwei Ebenen. Keine Stärken/Schwächen-Hauptkategorien: thematische Kategorien
 bilden, Bewertung als eigenes Attribut führen. Regeln, Gates und Satzmuster für
 Definition, Ankerbeispiel und Codierregel: `references/kategoriensystem.md`.
 
+Ergänzend zur induktiven Bildung helfen drei Quellen: Leitfragen und
+Nachfragekategorien, theoretische Konzepte und **axiales Codieren**, also das
+Ordnen der Äußerungen nach Ursachen, Phänomen, Kontext, beeinflussenden
+Bedingungen, Handlung und Folgen. Nicht eindeutig zuordenbare Äußerungen kommen
+zunächst in eine **Restklasse**; löse sie vor der Auswertung auf. Das
+Kategoriensystem ist eine praktische Entscheidung im Blick auf Untersuchungsziel
+und Verwendungszweck.
+
 ### Schritt 3b: Berichtsgliederung festlegen (Checkpoint C1)
 
 Das feingliedrige Analysesystem ist ein gutes Analyse- und ein schlechtes
@@ -198,6 +212,15 @@ Abweichung ausdrücklich, statt sie stillschweigend zu überschreiben.
 
 Kategorien mit auffällig geringer Personenabdeckung schlägst du nach dem Zählen
 zur Zusammenlegung vor. Näheres: `references/excel-output.md`.
+
+**Achte auf Einzelstimmen.** KI bevorzugt Mehrheitsaussagen, wichtige
+Einzelnennungen gehen dabei unter. Interviews geben keine Antworten vor; deshalb
+fallen die Zahlen niedriger aus als bei Fragebögen. Eine kleine Zahl ist kein
+Beleg für ein unwichtiges Thema.
+
+**Optional: Fallkontrastierung** (nach Bohnsack). Stelle zwei typische
+Einzelinterviews gegenüber, etwa eine positive und eine kritische Perspektive, um
+die Spannweite der Auffassungen zu zeigen.
 
 ### Schritt 5: Arbeitsmappe schreiben
 
@@ -248,6 +271,14 @@ Trenne dabei drei Sorten von Aussagen:
   Zitatauswahl) → gruppieren, bestätigen lassen, dann zählen;
 - **beraterisches Urteil** (Befundüberschriften, Leitsätze, Spannungsfelder,
   Empfehlungen) → dem User zur Bestätigung vorlegen, nicht stillschweigend setzen.
+
+Interpretation, Empfehlungen und Rückspiegelung sind Aufgabe der Beratenden.
+Liefere dafür aufbereitetes Material: auffällige Ergebnisse, auch im Vergleich zu
+anderen Daten oder Bereichen, Anregungen aus den Interviews und mögliche Deutungen
+mit theoretischen Konzepten, etwa Regelkreisen. Für das Survey Feedback schlägst
+du eine Reihenfolge nach Grad der Betroffenheit vor: unmittelbar Betroffene,
+Auftraggeber, Lenkungskreis und Führungskräfte, Befragte, weitere Bereiche,
+Öffentlichkeit.
 
 Notiere beim Setzen jedes Zitats seine Quellzeile (`Aussagen!<Zeile>`) in einer
 Begleitdatei; sie geht als `--zitatregistry` in die Prüfung ein.

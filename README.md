@@ -1,6 +1,6 @@
 # Konstruktinterview Plugin Marketplace
 
-Plugin Marketplace für Claude mit Skills zur Entwicklung und Auswertung von Konstruktinterviews nach König/Volmer (2018, Handbuch Systemische Organisationsberatung).
+Plugin Marketplace für Claude mit Skills zur Entwicklung und Auswertung von Konstruktinterviews nach König/Volmer (2018, Handbuch Systemische Organisationsberatung) und den WIBK-Kursunterlagen der Ausbildung Systemische Organisationsberatung.
 
 ## Skills
 
