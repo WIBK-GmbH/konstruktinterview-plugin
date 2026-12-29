@@ -62,9 +62,51 @@ BEISPIELE
 
 AUSGABE
   Markdown, JSON oder Zählzeilen auf stdout. Exit-Code 1, wenn eine Zählzeile
-  die Regel max(a, b, c, d) <= X <= N verletzt, 2 bei Bedienfehlern oder wenn
-  meta.n_personen nicht zur Zahl der Einträge in personen passt.
+  die Regel max(a, b, c, d) <= X <= N verletzt, 2 bei Bedienfehlern, wenn
+  meta.n_personen nicht zur Zahl der Einträge in personen passt oder wenn sich
+  eine Arbeitsmappe nicht vollständig auszählen lässt, etwa wegen einer
+  Kategorie, die im Kategoriensystem fehlt.
 """
+
+
+def pruefe_mappe(mappe: dict) -> None:
+    """Bricht ab, wenn eine Zeile der Arbeitsmappe aus der Zählung fiele.
+
+    Die Aggregation zählt nur bekannte Kategorien und Bewertungen. Eine von
+    Hand geänderte Zeile mit einem Tippfehler fehlte sonst ohne Meldung in den
+    Summen. Für die JSON-Codiertabelle prüft das ``K.lade_codierung``.
+    """
+    nummern = [k["nummer"] for k in mappe["katsys"] if k["ebene"] == "unter"]
+    registry = [k for liste in mappe["registry"].values() for k in liste]
+    maengel = [f"Kategoriensystem führt {nummer} mehrfach"
+               for nummer in sorted(set(nummern), key=K.kat_sortkey)
+               if nummern.count(nummer) > 1]
+    maengel += [f"Info ordnet {kennung} mehreren Perspektivgruppen zu"
+                for kennung in sorted(set(registry))
+                if registry.count(kennung) > 1]
+    if registry and mappe["n_personen"] != len(registry):
+        maengel.append(f"angegeben ist N = {mappe['n_personen']}, die "
+                       f"Perspektivgruppen führen {len(registry)} Kennungen")
+    for zeile in mappe["zeilen"]:
+        ort = f"Aussagen!{zeile['excel_zeile']}"
+        if zeile["kategorie"] not in nummern:
+            maengel.append(f"{ort}: Kategorie {zeile['kategorie']!r} steht nicht "
+                           "im Kategoriensystem")
+        if zeile["bewertung"] not in K.BEWERTUNGEN:
+            maengel.append(f"{ort}: Bewertung {zeile['bewertung']!r} liegt "
+                           "außerhalb von + - o >")
+        if not K.RE_KENNUNG.match(str(zeile["kennung"] or "")):
+            maengel.append(f"{ort}: Kennung {zeile['kennung']!r} verletzt das "
+                           "Format Pnn")
+        elif registry and zeile["kennung"] not in registry:
+            maengel.append(f"{ort}: Kennung {zeile['kennung']} steht in keiner "
+                           "Perspektivgruppe")
+    if maengel:
+        rest = len(maengel) - 10
+        raise K.KernFehler(
+            "Die Arbeitsmappe lässt sich nicht vollständig auszählen: "
+            + "; ".join(maengel[:10])
+            + (f"; und {rest} weitere" if rest > 0 else "") + ".")
 
 
 def daten_laden(args) -> dict:
@@ -89,6 +131,7 @@ def daten_laden(args) -> dict:
             raise K.KernFehler(
                 "Die Stichprobengröße N ließ sich weder aus der "
                 "Perspektivgruppen-Registry noch aus dem Auszählungskopf lesen.")
+        pruefe_mappe(mappe)
         quelle = args.workbook
     kategorien.sort(key=lambda paar: K.kat_sortkey(paar[0]))
     return {"zeilen": zeilen, "kategorien": kategorien, "n": n_personen,

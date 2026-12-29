@@ -372,10 +372,6 @@ def validiere(pfad: str, quelle: dict, denylist: list[str],
         elif zeile["kategorie"] not in unterkategorien:
             fehler("felder", ort,
                    f"Kategorie {zeile['kategorie']} fehlt im Kategoriensystem.")
-        if not isinstance(zeile["kategorie_roh"], str):
-            fehler("felder", ort,
-                   "Spalte Kategorie ist keine Textzelle. "
-                   "Als Zahl geschrieben kollabiert 2.10 zu 2.1.")
         text = str(zeile["aeusserung"] or "")
         for befund in K.lint_aeusserung(text):
             fehler("typografie", ort, f"Äußerung {befund}.")
@@ -466,7 +462,7 @@ def validiere(pfad: str, quelle: dict, denylist: list[str],
 
     # 20 bis 22: Info, Registry, Version
     umfang = str(K.info_wert(mappe["info"], "Umfang") or "")
-    zahlen = {int(t.replace(".", "")) for t in re.findall(r"\d[\d.]*", umfang)}
+    zahlen = K.zahlen_im_umfang(mappe["info"])
     if len(zeilen) not in zahlen:
         fehler("info", "Info!Umfang",
                f"Die Zeile nennt nicht die berechnete Einheitenzahl {len(zeilen)}.",

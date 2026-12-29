@@ -39,6 +39,9 @@ HEADER_KATSYS = ["Hauptkategorie", "Unterkategorie", "Definition",
 HEADER_AUSZAEHLUNG_FIX = ["Kategorie", "Bezeichnung", None, "+", "-", "o", ">",
                           "Gesamt Äußerungen"]
 
+# Spalte mit der Kategoriennummer je Sheet
+KATEGORIESPALTEN = {"Aussagen": 2, "Kategoriensystem": 1, "Auszählung": 1}
+
 RE_KENNUNG = re.compile(r"^P\d{2}$")
 RE_KATEGORIE = re.compile(r"^\d+\.\d+$")
 RE_GEDANKENSTRICH = re.compile(r"[–—]")
@@ -336,6 +339,10 @@ def _pruefe_gruppen(gruppen, personen) -> None:
     _pruefe_gruppenangaben(gruppen, personen)
 
 
+# Zeile der Registry im Sheet Info: „1. Leitung (3 Interviews):“
+RE_GRUPPENZEILE = re.compile(
+    r"^\s*\d+\.\s*(.+?)\s*\(\s*(\d+)\s+Interviews?\s*\)\s*:?\s*$")
+
 DATENTYP_FALLE = (
     "Kategoriennummern gehören als JSON-String in Anführungszeichen. Als Zahl "
     "geschrieben kollabiert 1.10 zu 1.1, die Einheit wandert lautlos in die "
@@ -594,6 +601,32 @@ def textstellen_der_mappe(mappe) -> list[tuple[str, str]]:
     return stellen
 
 
+def _pruefe_kategoriezellen(mappe) -> None:
+    """Bricht ab, wenn eine Kategoriennummer der Mappe keine Textzelle ist.
+
+    Die Prüfung läuft vor jeder Normalisierung: Aus der Zahl 2.1 lässt sich
+    nicht mehr ablesen, ob dort 2.1 oder 2.10 stand.
+    """
+    betroffen = []
+    for name, spalte in KATEGORIESPALTEN.items():
+        if name not in mappe.sheetnames:
+            continue
+        for (zelle,) in mappe[name].iter_rows(min_row=2, min_col=spalte,
+                                              max_col=spalte):
+            if zelle.value is not None and not isinstance(zelle.value, str):
+                betroffen.append(f"{name}!{zelle.coordinate} ({zelle.value})")
+    if betroffen:
+        rest = len(betroffen) - 10
+        raise KernFehler(
+            "Kategoriennummern stehen in der Arbeitsmappe als Zahl oder Datum "
+            "statt als Text: " + ", ".join(betroffen[:10])
+            + (f" und {rest} weitere" if rest > 0 else "")
+            + ". Als Zahl geschrieben wird 2.10 zu 2.1, und die Einheit zählt in "
+              "der falschen Kategorie. Formatiere die Zellen als Text und trage "
+              "die Nummern aus der Codiertabelle neu ein. Siehe die "
+              "Datentyp-Falle in references/excel-output.md Abschnitt 2.")
+
+
 def lade_arbeitsmappe(pfad: str) -> dict:
     """Liest eine geschriebene Arbeitsmappe zurueck in Datenstrukturen.
 
@@ -619,6 +652,7 @@ def lade_arbeitsmappe(pfad: str) -> dict:
 
     if "Aussagen" not in mappe.sheetnames:
         raise KernFehler("Der Arbeitsmappe fehlt das Sheet 'Aussagen'.")
+    _pruefe_kategoriezellen(mappe)
     blatt = mappe["Aussagen"]
     ergebnis["header_aussagen"] = [blatt.cell(row=1, column=i).value for i in range(1, 6)]
     zeilen = []
@@ -630,7 +664,6 @@ def lade_arbeitsmappe(pfad: str) -> dict:
             "excel_zeile": nummer,
             "kennung": (werte[0] or "") if isinstance(werte[0], str) else werte[0],
             "kategorie": norm_kat(werte[1]) if werte[1] is not None else None,
-            "kategorie_roh": werte[1],
             "bewertung": werte[2],
             "kernaussage": werte[3],
             "aeusserung": werte[4],
@@ -702,14 +735,19 @@ def info_wert(info, label: str):
     return None
 
 
+def zahlen_im_umfang(info) -> set[int]:
+    """Liefert alle Zahlen der Zeile „Umfang“ im Sheet ``Info``."""
+    umfang = str(info_wert(info, "Umfang") or "")
+    return {int(t.replace(".", "")) for t in re.findall(r"\d[\d.]*", umfang)}
+
+
 def registry_aus_info(info) -> dict[str, list[str]]:
     """Liest die Perspektivgruppen-Registry aus dem Info-Sheet."""
     registry: list[tuple[str, list[str]]] = []
-    muster = re.compile(r"^\s*\d+\.\s*(.+?)\s*\(\s*\d+\s+Interviews?\s*\)\s*:?\s*$")
     for spalte_a, spalte_b in info:
         if not spalte_a or not spalte_b:
             continue
-        treffer = muster.match(str(spalte_a))
+        treffer = RE_GRUPPENZEILE.match(str(spalte_a))
         if treffer:
             kennungen = [k.strip() for k in str(spalte_b).split(",") if k.strip()]
             registry.append((treffer.group(1), kennungen))

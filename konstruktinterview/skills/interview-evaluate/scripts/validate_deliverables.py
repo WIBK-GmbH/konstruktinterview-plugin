@@ -31,10 +31,11 @@ vergleicht, prüft nichts. Alle Sollwerte entstehen aus dem Sheet Aussagen.
 
 DIE BEIDEN MODI
   Modus A  nur --workbook. Geprüft wird allein die Arbeitsmappe: Sheetfolge,
-           Wertebereiche, Dubletten, die aus dem Sheet Aussagen neu berechnete
-           Auszählung gegen die geschriebene, die Pflichtzeilen des Info-Sheets
-           und die Registry. Mit --denylist kommt der Denylist-Abgleich über
-           die ganze Arbeitsmappe dazu, mit --key die Registry-Gegenprüfung.
+           Kopfzeilen samt Bezugsgröße, Wertebereiche, Dubletten, die aus dem
+           Sheet Aussagen neu berechnete Auszählung gegen die geschriebene,
+           Umfang und Pflichtzeilen des Info-Sheets und die Registry. Mit
+           --denylist kommt der Denylist-Abgleich über die ganze Arbeitsmappe
+           dazu, mit --key die Registry-Gegenprüfung.
            Modus A ist eine Mappenprüfung, keine Vollprüfung: Zitat-,
            Kongruenz- und Wortlaut-Gate haben ohne Endartefakt nichts zu
            prüfen. Das Protokoll führt sie deshalb ausdrücklich als nicht
@@ -617,9 +618,24 @@ def gate_arbeitsmappe(kontext: dict) -> list[K.Befund]:
         fehler("Workbook", "Die Mappe enthält Formelzellen.",
                ", ".join(mappe["formelzellen"][:10]))
 
+    # Kopfzeilen, darunter die Bezugsgröße im Kopf der Personenspalte
+    kopf_auszaehlung = list(K.HEADER_AUSZAEHLUNG_FIX)
+    kopf_auszaehlung[2] = f"Personen (n von {n_personen})"
+    for blatt, feld, soll in (
+            ("Aussagen", "header_aussagen", K.HEADER_AUSSAGEN),
+            ("Kategoriensystem", "header_katsys", K.HEADER_KATSYS),
+            ("Auszählung", "header_auszaehlung", kopf_auszaehlung)):
+        # Ein fehlendes Sheet meldet bereits die Sheetfolge.
+        for spalte, (ist, erwartet) in enumerate(zip(mappe.get(feld) or [], soll)):
+            if ist != erwartet:
+                fehler(f"{blatt}!{'ABCDEFGH'[spalte]}1", "Kopfzelle weicht ab.",
+                       f"Blatt {ist!r}, erwartet {erwartet!r}")
+
     # Domaenen
     for zeile in zeilen:
         ort = f"Aussagen!{zeile['excel_zeile']}"
+        if not str(zeile["aeusserung"] or "").strip():
+            fehler(ort, "Spalte Äußerung ist leer.")
         if zeile["bewertung"] not in K.BEWERTUNGEN:
             fehler(ort, f"Bewertung {zeile['bewertung']!r} liegt außerhalb von + - o >.")
         if str(zeile["kernaussage"] or "") not in ("", "*"):
@@ -670,6 +686,17 @@ def gate_arbeitsmappe(kontext: dict) -> list[K.Befund]:
                    f"Blatt {ist['bezeichnung']!r}, System {soll['bezeichnung']!r}")
 
     # Info
+    umfang = K.info_wert(mappe["info"], "Umfang")
+    if len(zeilen) not in K.zahlen_im_umfang(mappe["info"]):
+        fehler("Info!Umfang", "Die Zeile nennt nicht die berechnete "
+                              f"Einheitenzahl {len(zeilen)}.", f"Gefunden: {umfang!r}")
+    for label, _ in mappe["info"]:
+        treffer = K.RE_GRUPPENZEILE.match(str(label or ""))
+        gruppe = mappe["registry"].get(treffer.group(1)) if treffer else None
+        if gruppe is not None and int(treffer.group(2)) != len(gruppe):
+            fehler("Info", f"Die Zeile der Gruppe '{treffer.group(1)}' nennt "
+                           f"{treffer.group(2)} Interviews, aufgeführt sind "
+                           f"{len(gruppe)} Kennungen.")
     if not K.info_wert(mappe["info"], "Kernaussagen"):
         fehler("Info", "Die Legende der *-Spalte fehlt. Ohne die Zeile "
                        "'Kernaussagen:' ist die Spalte für Dritte nicht "
