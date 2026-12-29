@@ -106,6 +106,13 @@ weg, ist das `DRIFT`.
       Keine Form bleibt unsichtbar: Ein Zitat, das das Gate nicht sieht,
       passiert es stumm, und genau das wäre ein grün protokolliertes Gate ohne
       Prüfung.
+- [ ] Jedes Zitat ist paarig gesetzt und beginnt und endet im selben Absatz.
+      Ein Anführungszeichen, das ein Zitat eröffnet und nicht schließt, ist
+      blockierend, auch ein gerades. In einer Markdown-Datei zählt der Absatz,
+      nicht die Zeile: Das Gate prüft ein über mehrere Zeilen umbrochenes Zitat
+      als Ganzes und nennt als Ort „Zeile 12 bis 14“. Überschriften,
+      Listenpunkte, Tabellenzeilen und Zitate mit eigenem Marker sind eigene
+      Absätze.
 - [ ] Die Quellenart der Kennung erlaubt wörtliches Zitieren. Bei Mitschrift,
       Gedächtnisprotokoll oder Diktat ist wörtliches Zitat unzulässig, ohne
       Zwischenweg: Solches Material wird sinngemäß und ohne Anführungszeichen im
@@ -174,8 +181,15 @@ legitim und werden als Warnung geführt, nicht als Fehler:
 
 | Ausnahme | Kennzeichen | typischer Ort |
 |---|---|---|
-| Gruppen-Bezugsgröße | der Nenner entspricht der Größe einer Perspektivgruppe der Registry, **und** der Gruppenname steht im Umfeld der Stelle, etwa in der Abschnittsüberschrift, nicht nur in einem Zitat | nach Gruppen aufgeschlüsselte Tabellen der Prozessnotiz |
+| Gruppen-Bezugsgröße | der Nenner entspricht der Größe einer Perspektivgruppe der Registry, **und** der Gruppenname steht im Umfeld der Zahl: in derselben Zeile, im selben Satz, in der Abschnittsüberschrift oder auf derselben Folie, nicht nur in einem Zitat | nach Gruppen aufgeschlüsselte Tabellen der Prozessnotiz |
 | Zahlen des früheren Standes | das Wort „Delta“ in der ersten Zeile des Folientitels oder in der Abschnittsüberschrift | Delta-Folie, Delta-Abschnitt der Prozessnotiz |
+
+**Eine Gruppe erklärt nur ihre eigene Zahl.** Stehen die Angaben mehrerer
+Gruppen untereinander, prüft das Gate jede Zeile für sich: „Leitung: 2 von 2“
+rechtfertigt in der nächsten Zeile kein „Team: 2 von 2“, wenn zum Team drei
+Personen gehören. Steht in derselben Zeile oder auf derselben Folie eine Gruppe
+anderer Größe näher bei der Zahl, meldet das Gate die unklare Zuordnung als
+Warnung.
 
 **„Delta“ im übrigen Text hebt die Prüfung nicht auf**, auch nicht in einem
 Zitat, im Kartentext oder in der zweiten Titelzeile mit dem Kategoriennamen. Das
@@ -355,7 +369,8 @@ Folie eine Überschrift `## Folie <Nummer>`, darunter die Absätze in
 Folienreihenfolge. Diese Datei wird neben der `.pptx` ausgeliefert, dient der
 Redline als Vergleichsgrundlage und wird beim nächsten Stand als `--baseline`
 wiederverwendet. Die Wortlaut-Sperre vergleicht Absatz gegen Absatz und meldet
-beide Richtungen: geänderte und **entfernte** Absätze.
+beide Richtungen: geänderte und **entfernte** Absätze. Ein neuer Zeilenumbruch
+in einem unveränderten Absatz ist keine Änderung.
 
 C3 ist unverzichtbar, weil menschliche Eingriffsrunden eigene Defekte erzeugen,
 die danach niemand mehr liest: doppelte öffnende Anführungszeichen, ein Zitat
