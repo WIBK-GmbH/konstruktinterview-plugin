@@ -344,19 +344,28 @@ RE_GLIEDERUNG = re.compile(r"[\W_]*\d+(?:\.\d{1,2})?\.\s+")
 # Fundorte einer Kategorie im selben Satz wie die Äußerungszahl
 IM_SATZ = ("davor", "dahinter")
 RE_KENNUNG_IM_TEXT = re.compile(r"\bP\d{2}\b")
-# „P01“, „Interview 3“, „Interview Nr. 3“, „3. Interview“ und „Person 4“ neben
-# einem Zitat, nicht „Interview 45 Minuten“ und „Interview 12. März“
+# „P01“, „Interview 3“, „Interview 3 von 6“, „3. Interview“ und „Person Nr. 4“
+# neben einem Zitat, nicht „Interview 45 Minuten“, „Interview 12. März“ und „von
+# den Befragten 3 von 6“
 RE_PERSONENANGABE = re.compile(
     r"\bP[ .-]?\d{2}\b|\b\d{1,2}\. ?Interview\b"
-    r"|\b(?:Interview(?:nummer)?|Person|Befragte[rn]?)[ -]?(?:(?:Nr\.|Nummer|#) ?)?"
+    r"|\b(?!Befragten \d+ von\b)(?:Interview(?:nummer|te[rn]?)?|Gespräch|Person"
+    r"|Befragte[rn]?|(?:Teilnehmer|(?:Interview|Gesprächs)partner)(?:in)?)"
+    r"[ -]?(?:(?:Nr\.|Nummer|#) ?)?"
     r"\d{1,3}\b(?![.,:]\d|\. ?(?:Jan|Feb|März|Apr|Mai|Jun|Jul|Aug|Sep|Okt|Nov|Dez)"
     r"| ?(?:%|(?:Min|Std|Stunden|Tage|Wochen|Monate|Jahre|Uhr|[Mm]al\b|Seiten|Fragen"
-    r"|Prozent|von\b|Personen)))")
+    r"|Prozent|Personen)))(?: von \d+\b)?")
 RE_PERSONENBEREICH = re.compile(
     r"\b(?:P|(?:Interviews?|Personen) )0*(\d{1,3}) ?(?:bis|[–—-]) ?P?0*(\d{1,3})\b")
-# „(3 von 6)“ hinter einem Zitat
-RE_NENNUNG_IN_KLAMMERN = re.compile(
-    r"[(\[] ?\d+ von \d+(?: (?:Personen|Befragten|Interviews))? ?[)\]]")
+# Personenzahl am Anfang einer Klammer oder Zeile: „(3 von 6)“, „(3 von 6,
+# Fertigung)“ und „3 von 6 Personen“, nicht „3 von 3 aus der Fertigung“
+RE_PERSONENZAHL = re.compile(
+    r"(?m)(?:[(\[]\s*|^(?:[^\S\n]|[*_–-])*)"
+    r"\d+ von \d+(?:\s(?:Personen|Befragten|Interviews))?"
+    r"(?=\s*(?:[,;:.()\[\]/|*_–-]|$))")
+# Klammern direkt hinter oder vor einem Zitat
+RE_KLAMMERN_DAHINTER = re.compile(r"[^\w(\[]*(?:[(\[][^()\[\]]*[)\]][^\w(\[]*)+")
+RE_KLAMMERN_DAVOR = re.compile(r"(?:[(\[][^()\[\]]*[)\]][^\w(\[]*)+$")
 # Wörter, die neben einem Gruppennamen nur die Herkunft eines Zitats angeben:
 # „aus der Fertigung“, „Stimme aus der Fertigung“, „so die Fertigung“
 HERKUNFTSWORT = frozenset(
@@ -2463,7 +2472,7 @@ def _herkunft(text: str, muster, n: int) -> tuple[list[str], bool]:
     „aus der Fertigung“ und „Fertigung, P01“ geben nur die Herkunft an, „Die
     Fertigung trägt den Umzug“ sagt mehr.
     """
-    rest = RE_NENNUNG_IN_KLAMMERN.sub(" ", K.normtext(text))
+    rest = K.normtext(text)
     personen = _personenangaben(rest, n)
     for person in personen:
         rest = rest.replace(person, " ")
@@ -2485,7 +2494,7 @@ def _angaben_am_zitat(text: str, dahinter: bool) -> list[str]:
     """Teile des Texts vor oder hinter einem Zitat, die sich auf es beziehen können.
 
     Der erste Eintrag ist der Satz direkt am Zitat. Dazu kommen die Angaben in
-    einer Klammer am Zitat und die übrigen Zellen der Tabellenzeile.
+    den Klammern am Zitat, die übrigen Sätze und Zellen und die Zeile daneben.
     """
     zeilen = [zeile for zeile in text.split("\n") if _hat_text(zeile)]
     if not zeilen:
@@ -2493,12 +2502,18 @@ def _angaben_am_zitat(text: str, dahinter: bool) -> list[str]:
     zeile = zeilen[0 if dahinter else -1]
     zellen = [zelle for zelle in zeile.split("|") if _hat_text(zelle)]
     zelle = zellen[0 if dahinter else -1]
-    klammer = re.match(r"\W*?[(\[]([^()\[\]]*)[)\]]", zelle) if dahinter \
-        else re.search(r"[(\[]([^()\[\]]*)[)\]]\W*$", zelle)
-    saetze = [satz for satz in re.split(r"[.!?](?:\s+|$)", zelle) if _hat_text(satz)]
-    return [saetze[0 if dahinter else -1],
-            *(re.split(r"[,;/]", klammer.group(1)) if klammer else ()),
-            *(zellen if len(zellen) > 1 or "|" in zeile else ())]
+    treffer = RE_KLAMMERN_DAHINTER.match(zelle) if dahinter \
+        else RE_KLAMMERN_DAVOR.search(zelle)
+    klammern = treffer.group() if treffer else ""
+    rest = zelle[treffer.end():] if treffer and dahinter \
+        else zelle[:treffer.start()] if treffer else ""
+
+    def saetze(text):
+        return [satz for satz in re.split(r"[.!?](?:\s+|$)", text) if _hat_text(satz)]
+
+    return [saetze(zelle)[0 if dahinter else -1], *re.split(r"[(\[)\],;/]", klammern),
+            *saetze(zelle), *saetze(rest), *(zellen if "|" in zeile else ()),
+            *(zeilen[:2] if dahinter else zeilen[-2:])]
 
 
 def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
@@ -2549,11 +2564,15 @@ def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
                 f"Die {wo} dem Zitat nennt die Person, von der es stammt.",
                 "Entferne die Angabe: " + " ".join(text.split())[:80]))
 
-    def ohne_kategorien(text):
+    def ohne_beiwerk(text):
+        """Ersetzt Kategorien, Nummerierung und Personenzahl durch Leerzeichen.
+
+        Es bleiben gleich viele Zeichen, damit die Grenzen der Zitate stimmen.
+        """
         for _, anfang, ende in _genannte_kategorien(text, kontext["namen"]):
             text = text[:anfang] + " " * (ende - anfang) + text[ende:]
-        # Gleich viele Leerzeichen halten die Grenzen der Zitate an ihrem Platz.
-        return re.sub(r"(?m)^([\s>|#*_•+–-]*)(\d+(?:\.\d+)*[.)]?)(?=\s)",
+        text = RE_PERSONENZAHL.sub(lambda t: re.sub(r"[^\s(\[]", " ", t[0]), text)
+        return re.sub(r"(?m)^((?:[^\S\n]|[>|#*_•+–-])*)(\d+(?:\.\d+)*[.)]?)(?=\s)",
                       lambda t: t[1] + " " * len(t[2]), text)
 
     seiten = {stelle.seite for stelle in stellen
@@ -2574,16 +2593,23 @@ def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
                  + (" und ein Zitat." if am_zitat else ".")),
                 "Zitate und Befunde stehen im Ergebnisdokument ohne Personenkennung "
                 "und Interviewnummer. Entferne die Angabe."))
-        aussen = ohne_kategorien(aussen)
+        aussen = ohne_beiwerk(aussen)
         davor = "\n".join(stelle.davor)
         vorige = spannen(davor)
+        davor = ohne_beiwerk(ohne_zitate(davor, ZITAT_MINDESTLAENGE))
         if not zitate:
-            nur = _herkunft(aussen, muster, n)[1]
-            if nur and vorige and not _hat_text(davor[vorige[-1][1]:]):
-                melde(stelle.ort, stelle.seite, aussen, True)
+            if not vorige or not _herkunft(aussen, muster, n)[1]:
+                continue
+            dahinter, _, weiter = davor[vorige[-1][1]:].partition("\n")
+            if not _hat_text(weiter):
+                # „**Fertigung**“ und „Fertigung:“ leiten eher den nächsten Teil
+                # ein; weiterer Text hinter dem Zitat trennt die Angabe davon.
+                kopf = re.fullmatch(r"\s*(\*\*|__).*\1:?\s*|.*:\s*", aussen, re.DOTALL)
+                melde(stelle.ort, stelle.seite, aussen, not kopf and not _hat_text(
+                    re.sub(r"[(\[][^()\[\]]*[)\]]", " ", dahinter)))
                 melde_person(stelle, aussen, "Zeile hinter")
             continue
-        titel = ohne_kategorien(stelle.titel)
+        titel = ohne_beiwerk(stelle.titel)
         if _herkunft(titel, muster, n)[1]:
             melde(stelle.ort, stelle.seite, titel, True)
             melde_person(stelle, titel, "Überschrift über")
@@ -2601,8 +2627,8 @@ def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
             zeilen = list(davor)
             for anfang, ende in vorige:
                 zeilen[anfang:ende] = "\0" * (ende - anfang)
-            zeile = next((z for z in reversed(ohne_kategorien(
-                "".join(zeilen)).split("\n")) if "\0" not in z and _hat_text(z)), "")
+            zeile = next((z for z in reversed("".join(zeilen).split("\n"))
+                          if "\0" not in z and _hat_text(z)), "")
             if zeile.rstrip(" *_").endswith(":") or _herkunft(zeile, muster, n)[1]:
                 melde(stelle.ort, stelle.seite, zeile, True)
                 if zeile.strip() != titel.strip():
@@ -2611,7 +2637,7 @@ def _herkunft_der_zitate(stellen: list[Stelle], kontext: dict,
     # die Folie.
     for stelle in stellen:
         if stelle.seite in seiten and stelle.form_text.strip() == stelle.absatz.strip():
-            text = ohne_kategorien(stelle.absatz)
+            text = ohne_beiwerk(stelle.absatz)
             gruppen, nur = _herkunft(text, muster, n)
             if nur and not all((stelle.seite, g) in gemeldet for g in gruppen):
                 melde(stelle.ort, stelle.seite, text, False)

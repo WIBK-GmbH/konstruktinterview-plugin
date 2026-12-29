@@ -139,8 +139,8 @@ Alternativtexten.
 
 | Text | Ergebnis |
 |---|---|
-| `„…“ (P01)`, `„…“ (Interview 3)`, `P01: „…“` | Fehler: Personenangabe |
-| `„…“ (Fertigung)`, `Stimme aus der Fertigung: „…“`, Überschrift „Fertigung“ über dem Zitat | Fehler: Die Angabe nennt nur die Herkunft |
+| `„…“ (P01)`, `„…“ (Interview 3 von 6)`, `P01: „…“` | Fehler: Personenangabe |
+| `„…“ (Fertigung)`, `„…“ (3 von 6), Fertigung`, `Stimme aus der Fertigung: „…“`, Überschrift „Fertigung“ über dem Zitat | Fehler: Die Angabe nennt nur die Herkunft |
 | „Vor allem in der Fertigung fehlt Information. `„…“`“ | Warnung: Der Rahmentext darf die Gruppe nennen; prüfe, ob er ihr das Zitat zuordnet |
 | Textfeld „Fertigung“ oder Notiz „Das Zitat stammt aus der Fertigung“ auf der Folie mit dem Zitat | Warnung: Prüfe, ob die Angabe zum Zitat gehört |
 | „Grundlage sind die Interviews P01 bis P06.“ bei sechs Befragten | in Ordnung, der Bereich umfasst alle Befragten |
