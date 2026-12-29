@@ -516,21 +516,14 @@ def validiere(pfad: str, quelle: dict, denylist: list[str],
 
     # 23: Anonymisierung
     if denylist:
-        felder = [(f"Aussagen!{z['excel_zeile']}", str(z["aeusserung"] or ""))
-                  for z in zeilen]
-        felder += [(f"Kategoriensystem!{k['excel_zeile']}", str(k["ankerbeispiel"] or ""))
-                   for k in katsys]
-        for ort, text in felder:
-            unten = text.casefold()
-            for begriff in denylist:
-                if begriff and begriff.casefold() in unten:
-                    fehler("anonymisierung", ort,
-                           f"Denylist-Treffer: {begriff!r}.")
+        for ort, text in mappe["textstellen"]:
+            for begriff in K.denylist_treffer(text, denylist):
+                fehler("anonymisierung", ort, f"Denylist-Treffer: {begriff!r}.")
     else:
         warnung("anonymisierung", "Aufruf", "Denylist-Gate nicht geprüft.",
-                "Ohne --denylist entfällt Prüfpunkt 23, der Abgleich der Spalten "
-                "Äußerung und Ankerbeispiel gegen die Klarnamensliste. Lege die "
-                "Denylist aus dem Pseudonymschlüssel an und übergib sie.")
+                "Ohne --denylist entfällt Prüfpunkt 23, der Abgleich der ganzen "
+                "Arbeitsmappe gegen die Klarnamensliste. Lege die Denylist aus "
+                "dem Pseudonymschlüssel an und übergib sie.")
 
     # 24 bis 28: Warnungen
     quote = K.sternquote(zeilen)
@@ -625,7 +618,9 @@ def lade_denylist(pfad: str | None) -> list[str]:
     if not os.path.isfile(pfad):
         raise K.KernFehler(f"Denylist nicht gefunden: {pfad}")
     begriffe = []
-    with open(pfad, encoding="utf-8") as datei:
+    # utf-8-sig entfernt die Kennung (BOM), die Windows-Editoren voranstellen.
+    # Mit ihr träfe der erste Begriff der Liste nie.
+    with open(pfad, encoding="utf-8-sig") as datei:
         for zeile in datei:
             zeile = zeile.strip()
             if zeile and not zeile.startswith("#"):
@@ -651,7 +646,8 @@ def main(argv=None) -> int:
                              "meta.ankerbeispiele; ohne beides gilt real")
     parser.add_argument("--denylist", default=None,
                         help="Textdatei mit Klarnamen, Orten und Einheiten, "
-                             "eine je Zeile; ein Treffer ist blockierend")
+                             "eine je Zeile; ein Treffer irgendwo in der "
+                             "Arbeitsmappe ist blockierend")
     parser.add_argument("--teilbestand", action="store_true",
                         help="Zwischenstand einer Welle oder eines einzelnen "
                              "Interviews: unbesetzte Kategorien sind Warnung "
@@ -680,11 +676,6 @@ def main(argv=None) -> int:
     zeilen = K.zeilen_aus_json(daten)
     katsys = daten["kategoriensystem"]
     n_personen = daten["meta"]["n_personen"]
-    if n_personen != len(daten["personen"]):
-        sys.stderr.write(
-            f"FEHLER: meta.n_personen ist {n_personen}, in 'personen' stehen "
-            f"{len(daten['personen'])} Einträge.\n")
-        return 2
 
     unter = [k for k in katsys if k["ebene"] == "unter"]
     haupt = [k for k in katsys if k["ebene"] == "haupt"]

@@ -33,8 +33,8 @@ DIE BEIDEN MODI
   Modus A  nur --workbook. Geprüft wird allein die Arbeitsmappe: Sheetfolge,
            Wertebereiche, Dubletten, die aus dem Sheet Aussagen neu berechnete
            Auszählung gegen die geschriebene, die Pflichtzeilen des Info-Sheets
-           und die Registry. Mit --denylist kommt der Anonymisierungs-Lint auf
-           dem Sheet Aussagen dazu, mit --key die Registry-Gegenprüfung.
+           und die Registry. Mit --denylist kommt der Denylist-Abgleich über
+           die ganze Arbeitsmappe dazu, mit --key die Registry-Gegenprüfung.
            Modus A ist eine Mappenprüfung, keine Vollprüfung: Zitat-,
            Kongruenz- und Wortlaut-Gate haben ohne Endartefakt nichts zu
            prüfen. Das Protokoll führt sie deshalb ausdrücklich als nicht
@@ -75,8 +75,8 @@ ZITATSTATUS
 ANFÜHRUNGSZEICHEN
   Erkannt werden „…“ mit Klammertiefe (ein Binnenzitat zerreißt das äußere
   Zitat nicht), die Mischform „…" mit gerader Schließung, Guillemets »…« und
-  ‹…› sowie, wenn sonst nichts gefunden wird, durchgängig gerade
-  Anführungszeichen. Hausnorm sind „…“ mit Binnenzitaten in ‚…‘; die drei
+  ‹…› sowie durchgängig gerade Anführungszeichen, auch wenn mehrere Formen in
+  einem Absatz stehen. Hausnorm sind „…“ mit Binnenzitaten in ‚…‘; die drei
   anderen Formen werden geprüft und zusätzlich als Typografiebefund gemeldet.
   Keine Variante bleibt unsichtbar: Ein Zitat, das das Gate nicht sieht, wäre
   ein grün protokolliertes Gate ohne Prüfung.
@@ -84,6 +84,9 @@ ANFÜHRUNGSZEICHEN
 DENYLIST
   Textdatei, ein Begriff je Zeile, Zeilen mit # sind Kommentare. Klarnamen,
   Ortsnamen, Einheiten- und Projektbezeichnungen. Ein Treffer ist blockierend.
+  Geprüft werden das Ergebnisdokument, der Bericht und die ganze Arbeitsmappe:
+  jede Zelle aller Sheets, Zellkommentare, Blattnamen und die
+  Dokumenteigenschaften der Datei.
   Ohne --denylist meldet das Protokoll „Denylist-Gate nicht geprüft“.
 
 PSEUDONYMSCHLÜSSEL (--key)
@@ -137,8 +140,9 @@ ZULÄSSIGE ABWEICHUNGEN VON DER BEZUGSGRÖSSE
   sind deklariert und werden als Warnung statt als Fehler geführt: eine
   Bezugsgröße, die der Größe einer im Umfeld genannten Perspektivgruppe
   entspricht („3 von 3“ unter der Überschrift der Gruppe), und Zahlen eines
-  früheren Standes in einem Delta-Kontext, erkennbar am Wort „Delta“ im
-  Folientitel oder in der Abschnittsüberschrift.
+  früheren Standes in einem Delta-Kontext, erkennbar am Wort „Delta“ in der
+  ersten Zeile des Folientitels oder in der Abschnittsüberschrift. Das Wort im
+  übrigen Text hebt die Prüfung nicht auf.
 """
 
 GATES = ("zaehl", "zitat", "kongruenz", "anonym", "konsistenz", "wortlaut", "alle")
@@ -149,7 +153,12 @@ RE_ZAEHLZEILE = re.compile(
 RE_VON = re.compile(r"(\d+)\s+von\s+(\d+)")
 RE_KATNUMMER = re.compile(r"\b\d+\.\d{1,2}\b")
 RE_ZITAT_GUILLEMET = re.compile(r"»([^»«]{1,600})«|‹([^‹›]{1,600})›")
-RE_ZITAT_GERADE = re.compile(r"\"([^\"]{10,600})\"")
+# Ein gerades Zeichen direkt hinter einem Wort oder Satzzeichen schließt ein
+# Zitat oder steht für Zoll, wenn ein Leer- oder Satzzeichen folgt. Es eröffnet
+# dann keines.
+RE_ZITAT_GERADE = re.compile(
+    r"(?:(?<![\w.,;!?)\]])\"|\"(?![\s.,;:!?)\]]|$))([^\"]{10,600})\"")
+RE_DELTA = re.compile(r"\bdelta\b", re.IGNORECASE)
 RE_EINHEITEN = re.compile(
     r"(\d[\d.]*)\s*(?:codierte\s+)?(Äußerungen|Aussagen|Codiereinheiten)",
     re.IGNORECASE)
@@ -218,6 +227,29 @@ def zitate_mit_tiefe(text: str) -> list[tuple[int, str, bool]]:
     return ergebnis
 
 
+def zitatspannen(text: str) -> list[tuple[int, str, str]]:
+    """Liefert ``(start, inhalt, art)`` für Zitate aller vier Anführungsarten.
+
+    Gerade Anführungszeichen zählen auch dann, wenn der Absatz andere Zitate
+    enthält. Zeichen, die schon zu einem gefundenen Zitat gehören, etwa die
+    gerade Schließung einer Mischform, eröffnen kein weiteres.
+    """
+    spannen = [(start, inhalt, "mischform" if misch else "deutsch")
+               for start, inhalt, misch in zitate_mit_tiefe(text)]
+    for treffer in RE_ZITAT_GUILLEMET.finditer(text):
+        gruppe = 1 if treffer.group(1) is not None else 2
+        spannen.append((treffer.start(gruppe), treffer.group(gruppe), "guillemet"))
+    zeichen = list(text)
+    for start, inhalt, _ in spannen:
+        for index in range(start, start + len(inhalt) + 1):
+            if zeichen[index] == "\"":
+                zeichen[index] = "\0"
+    for treffer in RE_ZITAT_GERADE.finditer("".join(zeichen)):
+        start, ende = treffer.span(1)
+        spannen.append((start, text[start:ende], "gerade"))
+    return sorted(spannen, key=lambda eintrag: eintrag[0])
+
+
 def ohne_zitate(text: str) -> str:
     """Blendet Zitate aller Anführungsarten aus, für Prüfungen außerhalb von Zitaten.
 
@@ -225,23 +257,22 @@ def ohne_zitate(text: str) -> str:
     Zitatinhalt, der zufällig auch außerhalb des Zitats vorkommt, würde sonst
     dort ebenfalls verschwinden und einen Befund verdecken.
     """
-    spannen = [(start, start + len(inhalt))
-               for start, inhalt, _ in zitate_mit_tiefe(text)]
-    for treffer in RE_ZITAT_GUILLEMET.finditer(text):
-        gruppe = 1 if treffer.group(1) is not None else 2
-        spannen.append((treffer.start(gruppe), treffer.end(gruppe)))
     zeichen = list(text)
-    for start, ende in spannen:
-        for index in range(start, ende):
+    for start, inhalt, _ in zitatspannen(text):
+        for index in range(start, start + len(inhalt)):
             zeichen[index] = " "
     return "".join(zeichen)
 
 
 class Stelle:
-    """Ein Absatz eines Artefakts samt Form- und Seitenkontext."""
+    """Ein Absatz eines Artefakts samt Form- und Seitenkontext.
+
+    ``titel`` ist die erste Zeile des Folientitels beziehungsweise die letzte
+    vorangehende Überschrift.
+    """
 
     def __init__(self, artefakt, seite, ort, absatz, form_text, seite_text,
-                 letzter_der_form=False):
+                 letzter_der_form=False, titel=""):
         self.artefakt = artefakt
         self.seite = seite
         self.ort = ort
@@ -249,6 +280,7 @@ class Stelle:
         self.form_text = form_text
         self.seite_text = seite_text
         self.letzter_der_form = letzter_der_form
+        self.titel = titel
 
 
 def _formtexte_aus_shape(shape, sammler):
@@ -275,6 +307,40 @@ def _formtexte_aus_shape(shape, sammler):
             sammler.append(absaetze)
 
 
+def _erste_zeile(shape) -> str:
+    """Erste nicht leere Textzeile einer Form."""
+    formen: list[list[str]] = []
+    _formtexte_aus_shape(shape, formen)
+    for absaetze in formen:
+        for zeile in "\n".join(absaetze).splitlines():
+            if zeile.strip():
+                return zeile.strip()
+    return ""
+
+
+def _folientitel(folie) -> str:
+    """Erste Zeile des Folientitels.
+
+    Inhaltsfolien setzen den Titel als freies Textfeld (``pptx-output.md``
+    Abschnitt 1). Ohne gefüllten Titelplatzhalter gilt deshalb die oberste
+    Form mit Text, Datum, Fußzeile und Foliennummer ausgenommen. Die weiteren
+    Zeilen des Titelblocks zählen nicht: Dort stehen Kategorienname und
+    Zählzeile.
+    """
+    from pptx.enum.shapes import PP_PLACEHOLDER
+    rahmen = (PP_PLACEHOLDER.DATE, PP_PLACEHOLDER.FOOTER,
+              PP_PLACEHOLDER.SLIDE_NUMBER)
+    platzhalter = folie.shapes.title
+    if platzhalter is not None and _erste_zeile(platzhalter):
+        return _erste_zeile(platzhalter)
+    formen = [s for s in folie.shapes
+              if s.top is not None and _erste_zeile(s)
+              and not (s.is_placeholder and s.placeholder_format.type in rahmen)]
+    if not formen:
+        return ""
+    return _erste_zeile(min(formen, key=lambda s: (s.top, s.left or 0)))
+
+
 def stellen_aus_pptx(pfad: str, artefakt: str = "Deck") -> list[Stelle]:
     """Extrahiert alle Folientexte, inklusive Gruppen und Tabellenzellen."""
     try:
@@ -291,6 +357,7 @@ def stellen_aus_pptx(pfad: str, artefakt: str = "Deck") -> list[Stelle]:
         for shape in folie.shapes:
             _formtexte_aus_shape(shape, formen)
         seite_text = "\n".join("\n".join(f) for f in formen)
+        titel = _folientitel(folie)
         for absaetze in formen:
             form_text = "\n".join(absaetze)
             echte = [i for i, a in enumerate(absaetze) if a.strip()]
@@ -300,7 +367,7 @@ def stellen_aus_pptx(pfad: str, artefakt: str = "Deck") -> list[Stelle]:
                     continue
                 stellen.append(Stelle(artefakt, nummer, f"Folie {nummer}",
                                       absatz, form_text, seite_text,
-                                      index == letzter))
+                                      index == letzter, titel))
     return stellen
 
 
@@ -325,7 +392,7 @@ def stellen_aus_markdown(pfad: str, artefakt: str = "Bericht") -> list[Stelle]:
             ueberschrift = zeile.strip()
         form_text = f"{ueberschrift}\n{zeile}" if ueberschrift else zeile
         stellen.append(Stelle(artefakt, 0, f"Zeile {nummer}", zeile,
-                              form_text, text, False))
+                              form_text, text, False, ueberschrift))
     return stellen
 
 
@@ -508,9 +575,11 @@ def _delta_kontext(stelle: Stelle) -> bool:
     Kennzeichen ist das Wort „Delta“ im Folientitel beziehungsweise in der
     Abschnittsüberschrift der Prozessnotiz (Regel Delta-Folie in
     ``pptx-output.md`` Abschnitt 2). Dort sind Zahlen des früheren Standes
-    zwangsläufig und werden nicht gegen die Arbeitsmappe geprüft.
+    zwangsläufig und werden nicht gegen die Arbeitsmappe geprüft. Das Wort im
+    übrigen Text zählt nicht: Sonst nähme ein Zitat oder ein Kategorienname
+    die ganze Folie vom Zähl-Gate aus.
     """
-    return "delta" in _umfeld(stelle)
+    return bool(RE_DELTA.search(stelle.titel))
 
 
 def _gruppen_bezugsgroesse(stelle: Stelle, gruppen: dict, nenner: int) -> str | None:
@@ -808,9 +877,9 @@ def _registry_quelle(registry: dict, zitat: str):
 def _zitate_der_stelle(stelle: Stelle):
     """Liefert (Zitattext, Marker oder None, Anführungsart).
 
-    Vier Anführungsarten werden erkannt: die Hausnorm ``„…“`` mit Klammertiefe,
-    die Mischform ``„…"`` mit gerader Schließung, Guillemets ``»…«`` und
-    ``‹…›`` sowie, nur wenn sonst nichts gefunden wurde, durchgängig gerade
+    Vier Anführungsarten werden erkannt, auch gemischt in einem Absatz: die
+    Hausnorm ``„…“`` mit Klammertiefe, die Mischform ``„…"`` mit gerader
+    Schließung, Guillemets ``»…«`` und ``‹…›`` sowie durchgängig gerade
     Anführungszeichen. Keine Variante bleibt unsichtbar; die drei letzten
     werden zusätzlich als Typografiebefund gemeldet.
     """
@@ -819,17 +888,8 @@ def _zitate_der_stelle(stelle: Stelle):
     kopf = re.match(r"^\s*([+\-o>])\s{1,3}(?=[„\"»‹])", absatz)
     if kopf:
         marker = kopf.group(1)
-    roh = [(start, inhalt, "mischform" if misch else "deutsch")
-           for start, inhalt, misch in zitate_mit_tiefe(absatz)]
-    for treffer in RE_ZITAT_GUILLEMET.finditer(absatz):
-        gruppe = 1 if treffer.group(1) is not None else 2
-        roh.append((treffer.start(gruppe), treffer.group(gruppe), "guillemet"))
-    if not roh:
-        roh = [(t.start(1), t.group(1), "gerade")
-               for t in RE_ZITAT_GERADE.finditer(absatz)]
-    roh.sort(key=lambda eintrag: eintrag[0])
     return [(inhalt.strip(), marker if index == 0 else None, art)
-            for index, (_, inhalt, art) in enumerate(roh)]
+            for index, (_, inhalt, art) in enumerate(zitatspannen(absatz))]
 
 
 def gate_zitat(stellen: list[Stelle], kontext: dict,
@@ -1147,18 +1207,21 @@ def gate_kongruenz(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
 def gate_anonym(stellen: list[Stelle], kontext: dict,
                 denylist: list[str]) -> list[K.Befund]:
     befunde: list[K.Befund] = []
-    quellen = [(s.ort, s.absatz) for s in stellen]
+    dokument = [(s.ort, s.absatz) for s in stellen]
+    for ort, text in dokument + kontext["mappe"]["textstellen"]:
+        for begriff in K.denylist_treffer(text, denylist):
+            befunde.append(K.Befund(
+                "anonym", "fehler", ort, f"Denylist-Treffer: {begriff!r}.",
+                text[:110]))
+    # Die Muster der Kandidatenliste beschreiben gesprochene Sprache. Sie laufen
+    # deshalb nur über Endartefakte, Äußerungen und Ankerbeispiele.
+    quellen = list(dokument)
     quellen += [(f"Aussagen!{z['excel_zeile']}", str(z["aeusserung"] or ""))
                 for z in kontext["zeilen"]]
     quellen += [(f"Kategoriensystem!{k['excel_zeile']}", str(k["ankerbeispiel"] or ""))
                 for k in kontext["mappe"]["katsys"]]
     for ort, text in quellen:
         unten = text.casefold()
-        for begriff in denylist:
-            if begriff and begriff.casefold() in unten:
-                befunde.append(K.Befund(
-                    "anonym", "fehler", ort, f"Denylist-Treffer: {begriff!r}.",
-                    text[:110]))
         for kandidat, grund in KANDIDATEN_ANONYM:
             if kandidat in unten:
                 befunde.append(K.Befund(
@@ -1281,7 +1344,9 @@ def lade_denylist(pfad):
     if not os.path.isfile(pfad):
         raise K.KernFehler(f"Denylist nicht gefunden: {pfad}")
     begriffe = []
-    with open(pfad, encoding="utf-8") as datei:
+    # utf-8-sig entfernt die Kennung (BOM), die Windows-Editoren voranstellen.
+    # Mit ihr träfe der erste Begriff der Liste nie.
+    with open(pfad, encoding="utf-8-sig") as datei:
         for zeile in datei:
             zeile = zeile.strip()
             if zeile and not zeile.startswith("#"):

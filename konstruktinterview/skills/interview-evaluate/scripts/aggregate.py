@@ -62,7 +62,8 @@ BEISPIELE
 
 AUSGABE
   Markdown, JSON oder Zählzeilen auf stdout. Exit-Code 1, wenn eine Zählzeile
-  die Regel max(a, b, c, d) <= X <= N verletzt, 2 bei Bedienfehlern.
+  die Regel max(a, b, c, d) <= X <= N verletzt, 2 bei Bedienfehlern oder wenn
+  meta.n_personen nicht zur Zahl der Einträge in personen passt.
 """
 
 
