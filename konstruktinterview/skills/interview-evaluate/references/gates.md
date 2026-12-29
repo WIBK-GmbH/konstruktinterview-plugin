@@ -163,12 +163,18 @@ Zählzeilen auf einer Karte sind deshalb ein Fehler. Steht die Nummer nicht dort
 und nennt die Folie mehrere Unterkategorien, meldet das Gate eine Warnung: Die
 Zahl passt zu einer der Kategorien, die Zuordnung ist nicht geprüft.
 
+**Zahlen in Zitaten zählen nicht mit.** Sagt eine befragte Person „Bei uns sind
+3 von 5 Kolleginnen gegangen“, ist das keine Bezugsgröße der Auswertung. Das
+Zähl-Gate und der Kongruenz-Lint lassen den Text wörtlicher Zitate deshalb aus;
+ob das Zitat stimmt, prüft das Zitat-Gate. Das gilt ab 10 Zeichen, kürzere Texte
+in Anführungszeichen prüft das Zähl-Gate wie eigenen Text.
+
 **Zwei deklarierte Ausnahmen von der einheitlichen Bezugsgröße.** Sie sind
 legitim und werden als Warnung geführt, nicht als Fehler:
 
 | Ausnahme | Kennzeichen | typischer Ort |
 |---|---|---|
-| Gruppen-Bezugsgröße | der Nenner entspricht der Größe einer Perspektivgruppe der Registry, **und** der Gruppenname steht im Umfeld der Stelle, etwa in der Abschnittsüberschrift | nach Gruppen aufgeschlüsselte Tabellen der Prozessnotiz |
+| Gruppen-Bezugsgröße | der Nenner entspricht der Größe einer Perspektivgruppe der Registry, **und** der Gruppenname steht im Umfeld der Stelle, etwa in der Abschnittsüberschrift, nicht nur in einem Zitat | nach Gruppen aufgeschlüsselte Tabellen der Prozessnotiz |
 | Zahlen des früheren Standes | das Wort „Delta“ in der ersten Zeile des Folientitels oder in der Abschnittsüberschrift | Delta-Folie, Delta-Abschnitt der Prozessnotiz |
 
 **„Delta“ im übrigen Text hebt die Prüfung nicht auf**, auch nicht in einem
