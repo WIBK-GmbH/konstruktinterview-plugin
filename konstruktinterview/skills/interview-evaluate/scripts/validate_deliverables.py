@@ -280,6 +280,11 @@ IM_SATZ = ("davor", "dahinter")
 RE_KENNUNG_IM_TEXT = re.compile(r"\bP\d{2}\b")
 # Bewertungsmarker vor einem Zitat, etwa „+  „…“.
 RE_ZITATMARKER = re.compile(r"^\s*([+\-o>])\s{1,3}(?=[„\"»‹])")
+# Dasselbe am Ende des Texts vor einem Zitat, auch fett oder in eigener Zelle.
+RE_MARKER_DAVOR = re.compile(r"(?:^|(?<=[\s|]))[*_]{0,3}([+\-–−o>])[*_]{0,3}"
+                             r"([^\S\n]*)[*_]{0,3}$")
+RE_MARKER_ZELLE = re.compile(r"(?:^|\|)\s*[*_]{0,3}([+o>])[*_]{0,3}"
+                             r"\s*\|\s*[*_]{0,3}$")
 # Kurzer Begriff in geraden Zeichen; das Zitat-Gate prüft ihn nicht.
 RE_BEGRIFF_GERADE = re.compile(r"\"[^\"\s](?:[^\"]{0,7}[^\"\s])?\"")
 # Gerades Zeichen vor einem Wort, das nicht hinter Wort oder Satzzeichen steht.
@@ -1850,6 +1855,38 @@ def _registry_quelle(registry: dict, zitat: str):
     return None
 
 
+def _zitatmarker(absatz: str) -> list[tuple[str, int, int] | None]:
+    """Liefert je Zitat aus ``zitatspannen`` den Marker und den Abstand dahinter.
+
+    Der Abstand steht als Anfang und Ende im Text. In „Lob - „…““ ist das
+    Zeichen ein Gedankenstrich. Ein Marker steht deshalb am Zeilenanfang, hinter
+    ``:``, ``;`` oder ``|``, direkt hinter einem Zitat mit Marker oder vor zwei
+    Leerzeichen, wie es das Zitatformat vorschreibt.
+    """
+    ergebnis: list[tuple[str, int, int] | None] = []
+    ende, folge = 0, False
+    for start, inhalt, _ in zitatspannen(absatz):
+        davor = absatz[ende:max(ende, start - 1)]
+        fund = None
+        zelle = RE_MARKER_ZELLE.search(davor)
+        treffer = RE_MARKER_DAVOR.search(davor)
+        if zelle:
+            fund = (zelle.group(1), start - 1, start - 1)
+        elif treffer:
+            zeichen = "-" if treffer.group(1) in "–−" else treffer.group(1)
+            vorher = davor[:treffer.start()]
+            zeile = absatz[:ende + treffer.start()].rpartition("\n")[2]
+            ohne_worte = re.compile(r"[\W\d_]*").fullmatch
+            if len(treffer.group(2)) >= 2 or treffer.group(1) not in "–−" and (
+                    ohne_worte(zeile) or folge and ohne_worte(vorher)
+                    or vorher.rstrip().endswith((":", ";", "|"))):
+                fund = (zeichen, ende + treffer.start(2), ende + treffer.end(2))
+        ergebnis.append(fund)
+        folge = fund is not None
+        ende = max(ende, start + len(inhalt) + 1)
+    return ergebnis
+
+
 def _zitate_der_stelle(stelle: Stelle):
     """Liefert (Zitattext, Marker oder None, Anführungsart).
 
@@ -1860,12 +1897,9 @@ def _zitate_der_stelle(stelle: Stelle):
     werden zusätzlich als Typografiebefund gemeldet.
     """
     absatz = stelle.absatz
-    marker = None
-    kopf = RE_ZITATMARKER.match(absatz)
-    if kopf:
-        marker = kopf.group(1)
-    return [(" ".join(inhalt.split()), marker if index == 0 else None, art)
-            for index, (_, inhalt, art) in enumerate(zitatspannen(absatz))]
+    return [(" ".join(inhalt.split()), marker and marker[0], art)
+            for (_, inhalt, art), marker
+            in zip(zitatspannen(absatz), _zitatmarker(absatz))]
 
 
 def gate_zitat(stellen: list[Stelle], kontext: dict,
@@ -2145,7 +2179,11 @@ def gate_konsistenz(stellen: list[Stelle], kontext: dict,
                 "Einfache Anführungszeichen sind nicht paarig gesetzt.",
                 "Binnenzitate stehen in ‚…‘. " + text[:70]))
         # Das Zitatformat schreibt zwei Leerzeichen hinter dem Marker vor.
-        ohne_marker = RE_ZITATMARKER.sub("", text)
+        ohne_marker = text
+        for _, von, bis in reversed([m for m in _zitatmarker(text) if m]):
+            if bis - von in (2, 3):
+                ohne_marker = f"{ohne_marker[:von]} {ohne_marker[bis:]}"
+        ohne_marker = RE_ZITATMARKER.sub("", ohne_marker)
         if "  " in ohne_marker:
             befunde.append(K.Befund("konsistenz", "warnung", stelle.ort,
                                     "Doppeltes Leerzeichen.", text[:70]))

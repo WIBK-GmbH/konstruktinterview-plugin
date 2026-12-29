@@ -68,6 +68,11 @@ Belegschaft informiert die Leitung“ haben dieselben Wörter. Fällt eine
 Verneinung weg („nicht“, „kein“, „nie“), kehrt sich die Aussage um. Das ist
 `DRIFT`, solange an dieser Stelle kein `…` steht.
 
+Zahlen vergleicht das Gate mit Vorzeichen, Tausenderpunkt und Einheit. Aus „-10“
+wird nie „+10“ oder „10“, aus „1.500“ nie „1,500“, aus „10 %“ nie „10 €“: Das ist
+`DRIFT`. Gleichwertig sind Schreibweisen derselben Zahl, etwa „-10 %“ und „minus
+10 Prozent“ oder „1.500“ und „1500“.
+
 Das Gate prüft Zitate jeder Länge. Gehört ein typografisches
 Anführungszeichen zu keinem erkannten Zitat, etwa weil das Gegenstück fehlt,
 meldet das Gate einen blockierenden Fehler, denn der Text dahinter bliebe
@@ -91,6 +96,9 @@ weg, ist das `DRIFT`.
 
 - [ ] Das Zitat stammt aus einer Zeile mit `*` in der Spalte `Kernaussage`.
 - [ ] Der vorangestellte Marker entspricht **exakt** der `Bewertung` dieser Zeile.
+      Stehen mehrere Zitate in einem Absatz oder in einer Tabellenzeile, prüft das
+      Gate jeden Marker. Ein Zeichen mit nur einem Leerzeichen im Fließtext
+      („Lob - „…““) gilt als Gedankenstrich.
 - [ ] **Ein Anführungszeichenpaar ist eine Codiereinheit ist eine Person.**
       Zitat-Splicing über zwei Zeilen oder zwei Kennungen ist ein blockierender
       Fehler, auch wenn der zusammengesetzte Satz plausibel klingt.

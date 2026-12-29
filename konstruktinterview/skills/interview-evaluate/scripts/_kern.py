@@ -117,11 +117,30 @@ def klammern_entkleidet(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("[", "").replace("]", "")).strip()
 
 
+# Zeichen an Zahlen, die im Gegensatz zu Satzzeichen Bedeutung tragen.
+RE_TAUSENDER = re.compile(r"(?<![\d.,])[1-9]\d{0,2}(?:[. ]\d{3})+(?!\.?\d)")
+# „-10“ oder „minus 10“, nicht „5-10“, „5 -10“, „10.-12.“ und „COVID-19“
+RE_MINUS = re.compile(r"(?<![\w)\]%€$£°])(?<!\d )(?<!\d\.)(?:[-–‐‑]|−\s?)(?=\d)"
+                      r"|\bminus (?=\d)")
+RE_PLUS = re.compile(r"\+\s?(?=\d)|\bplus (?=\d)")
+EINHEITENZEICHEN = {"%": "prozent", "‰": "promille", "€": "euro",
+                    "$": "dollar", "£": "pfund", "°": "grad"}
+RE_WORT = re.compile(r"[\0+]\d\w*|\w+|[+<>=≤≥≈~±×÷]")
+
+
 def nur_wortkern(text: str) -> str:
-    """Reduziert auf kleingeschriebene Wortfolge ohne Satzzeichen."""
+    """Reduziert auf kleingeschriebene Wortfolge ohne Satzzeichen.
+
+    Eine Zahl behält ihr Vorzeichen, und Einheitenzeichen gelten als Wort:
+    „-10 %“ ergibt ``-10 prozent``. Sonst wären „-10“ und „+10“ oder „1.500“ und
+    „1,500“ derselbe Text.
+    """
     text = normtext(text).lower()
-    text = re.sub(r"[^\w\säöüß]", " ", text, flags=re.UNICODE)
-    return re.sub(r"\s+", " ", text).strip()
+    text = RE_TAUSENDER.sub(lambda t: re.sub(r"\D", "", t.group()), text)
+    text = RE_PLUS.sub(" +", RE_MINUS.sub(" \0", text))
+    for zeichen, wort in EINHEITENZEICHEN.items():
+        text = text.replace(zeichen, f" {wort} ")
+    return " ".join(RE_WORT.findall(text)).replace("\0", "-")
 
 
 # Funktionswörter tragen keinen Inhalt. Ihr Wegfall ist Glättung, ihr Auftauchen
@@ -155,10 +174,12 @@ def inhaltswoerter(text: str) -> set[str]:
 
     Funktionswörter und sehr kurze Wörter bleiben außen vor: Ihr Wegfall ist
     erlaubte Glättung. Taucht dagegen ein inhaltstragendes Wort im Zitat auf,
-    das in der Ursprungszeile fehlt, liegt eine Substitution vor.
+    das in der Ursprungszeile fehlt, liegt eine Substitution vor. Zahlen zählen
+    in jeder Länge.
     """
     return {wort for wort in nur_wortkern(text).split()
-            if len(wort) > 2 and wort not in FUNKTIONSWOERTER}
+            if (len(wort) > 2 or not wort.isalpha())
+            and wort not in FUNKTIONSWOERTER}
 
 
 def denylist_treffer(text: str, denylist: list[str]) -> list[str]:
