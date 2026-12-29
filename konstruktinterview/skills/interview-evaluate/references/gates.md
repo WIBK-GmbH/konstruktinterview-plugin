@@ -212,14 +212,17 @@ vergleicht das Gate nicht, etwa die 9 in „Von den 32 Äußerungen entfallen 9 
 **Anteile an Äußerungen.** „3 von 9 Äußerungen“ zählt keine Personen, die 9 muss
 deshalb nicht N sein. Das Gate vergleicht die 9 wie jede Äußerungszahl. Die 3
 vergleicht es, wenn derselbe Teilsatz eine Bewertung nennt: positiv, negativ oder
-kritisch, neutral, Veränderungswunsch.
+kritisch, neutral, Veränderungswunsch. Enthält der Teilsatz ein weiteres Wort, das
+die Angabe einschränken kann, oder nennt der Absatz eine Perspektivgruppe, meldet
+das Gate eine Warnung, auch wenn die 3 zur Bewertung passt.
 
 | Beispiel (neun Äußerungen in 1.1, davon drei negativ; N = 6) | Ergebnis |
 |---|---|
 | „In 1.1 sind 3 von 9 Äußerungen negativ.“ | in Ordnung in der Prozessnotiz, Warnung im Ergebnisdokument |
 | „In 1.1 sind 4 von 9 Äußerungen negativ.“ | Fehler: Drei Äußerungen sind negativ |
+| „Negativ sind in 1.1 4 von 9 Äußerungen.“ | wie das zweite Beispiel |
 | „In 1.1 sind 3 von 8 Äußerungen negativ.“ | Fehler: 1.1 hat neun Äußerungen |
-| „In 1.1 sind 2 von 9 Äußerungen aus der Fertigung negativ.“ | Warnung: Der Satz schränkt die Angabe weiter ein |
+| „In 1.1 sind 3 von 9 Äußerungen aus der Fertigung negativ.“ | Warnung: Das Gate zählt nicht je Gruppe |
 | „In 1.1 sind 3 von 9 Äußerungen besonders deutlich.“ | Warnung: Die 3 ist nicht gegengeprüft |
 | „In 1.1 sind 3 von 9 negativ.“ | Fehler: Ohne Zähleinheit gilt die Angabe für Personen |
 | „3 von 4 Unterkategorien sind belegt.“ | Warnung: Beide Zahlen sind nicht gegengeprüft |

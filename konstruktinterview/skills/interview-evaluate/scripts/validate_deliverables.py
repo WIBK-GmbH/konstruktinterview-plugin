@@ -234,15 +234,13 @@ BEWERTUNGSWORT = {"+": "positiv", "-": "negativ|kritisch", "o": "neutral",
 RE_BEWERTUNGSWORT = re.compile(
     r"\b(?:" + "|".join(f"({wort})" for wort in BEWERTUNGSWORT.values())
     + r")(?:e[mnrs]?)?\b", re.IGNORECASE)
-# „In 1.1 sind 3 von 9 Äußerungen negativ“ ohne weitere Einschränkung. Im
-# geprüften Text steht „¤“ für „9 Äußerungen“ und „§“ für eine Kategorie.
-RE_NUR_BEWERTUNG = re.compile(
-    rf"[\W_]*(?:(?:in|bei|unter|zu)\s+)?(?:(?:die|der|den)\s+)?{KATEGORIEWORT}"
-    r"(?:§+[\s:|]*)?(?:(?:sind|waren|wurden)\s+)?[\d.]+\s+(?:von|der)\s+"
-    r"(?:(?:den|insgesamt)\s+)*¤\s*"
-    rf"(?:(?:in|bei|unter|zu)\s+(?:(?:die|der|den)\s+)?{KATEGORIEWORT}§+\s*)?"
-    r"(?:(?:sind|waren|wurden|als)\s+)*"
-    rf"{RE_BEWERTUNGSWORT.pattern}(?:\s+(?:bewertet|codiert))?[\s.]*", re.IGNORECASE)
+# Wörter, die „In 1.1 sind 3 von 9 Äußerungen negativ“ nicht weiter einschränken.
+# Jedes andere Wort kann es: „nur in der Frühschicht“, „mehr als 3 von 9“.
+OHNE_EINSCHRAENKUNG = frozenset(
+    "in bei unter zu die der den von ist sind war waren wurde wurden gilt gelten als "
+    "enthält enthalten ein eine einen und oder sowie bis je jeweils insgesamt damit "
+    "dabei zudem außerdem bewertet codiert kategorie kategorien unterkategorie "
+    "unterkategorien hauptkategorie hauptkategorien".split())
 RE_JE_AM_ENDE = re.compile(r"\b(?:je|jeweils)\s+$", re.IGNORECASE)
 # „9 Äußerungen entfallen auf 1.1 und auf 1.2 entfallen 7“: Text zwischen einer
 # Kategorie und der nächsten Zahl, zu der sie gehört
@@ -1395,8 +1393,9 @@ def _bewertung_des_anteils(stelle: Stelle, absatz: str, teilsatz: str,
 
     Es gelten die Wörter hinter der Angabe, sonst die davor: „3 von ¤ negativ
     und 1 von ¤ positiv“, „Negativ sind 3 von ¤“. Eine verneinte Bewertung zählt
-    nicht. Eine weitere Einschränkung („3 von ¤ aus der Fertigung sind negativ“)
-    nimmt dem Vergleich die Sicherheit.
+    nicht. Der zweite Wert ist falsch, sobald der Teilsatz ein Wort enthält, das
+    die Angabe weiter einschränken kann („3 von ¤ aus der Frühschicht“), oder der
+    Absatz eine Perspektivgruppe nennt.
     """
     def bewertungen(text: str) -> set[str]:
         return {zeichen for fund in RE_BEWERTUNGSWORT.finditer(text)
@@ -1408,15 +1407,29 @@ def _bewertung_des_anteils(stelle: Stelle, absatz: str, teilsatz: str,
     if re.search(r"\b(?:nicht|kein\w*|weder)\b", vorn + hinten, re.IGNORECASE):
         return set(), False
     zeichen = bewertungen(hinten) or bewertungen(direkt) and bewertungen(vorn)
-    # Der Name der Kategorie und die Bewertung in der Tabellenzelle davor
-    # schränken die Angabe nicht ein: „| 1.1 Name | 3 von ¤ negativ |“.
-    for name in kontext["namen"].values():
-        direkt = re.sub(f"(?<=§)(?:{name.pattern})", " ", direkt, flags=re.IGNORECASE)
+    # Eine Bewertung am Anfang gehört zur Angabe in der Tabellenzelle davor:
+    # „| 3 von 9 Äußerungen negativ | 1 von ¤ positiv |“.
     direkt = re.sub(rf"^\s*{RE_BEWERTUNGSWORT.pattern}\s*\|", " ", direkt,
                     flags=re.IGNORECASE)
-    eindeutig = RE_NUR_BEWERTUNG.fullmatch(f"{direkt}¤{hinten}") and \
+    for name in kontext["namen"].values():
+        vorn = re.sub(f"(?<=§)(?:{name.pattern})", " ", vorn, flags=re.IGNORECASE)
+    rest = [wort for wort in re.findall(r"\w+", RE_ANTEIL.sub(" ", vorn) + hinten)
+            if wort.casefold() not in OHNE_EINSCHRAENKUNG
+            and not RE_BEWERTUNGSWORT.fullmatch(wort)]
+    eindeutig = not rest and bewertungen(direkt + hinten) == zeichen and \
         not _genannte_gruppen(f"{stelle.titel}\n{absatz}", kontext["registry"] or {})
-    return zeichen, bool(eindeutig)
+    return zeichen, eindeutig
+
+
+def _unvollstaendig(stelle: Stelle, gefunden: str) -> K.Befund:
+    """Warnung zu „3 von 9 Äußerungen aus der Fertigung sind negativ“."""
+    return K.Befund(
+        "zaehl", "warnung", stelle.ort,
+        f"{gefunden!r} ist nicht vollständig gegengeprüft.",
+        "Die Zahl passt zum Sheet Aussagen. Der Absatz enthält aber weitere "
+        "Angaben, etwa eine Gruppe, die das Gate dabei nicht auswertet. Prüfe die "
+        "Zahl von Hand oder nenne Zahl, Kategorie und Bewertung in einem eigenen "
+        "Satz.")
 
 
 def _pruefe_anteil(stelle: Stelle, absatz: str, treffer, kategorien: list[str],
@@ -1447,8 +1460,10 @@ def _pruefe_anteil(stelle: Stelle, absatz: str, treffer, kategorien: list[str],
     einzeln = len(kategorien) > 1 and n != _aeusserungen(ebene2, kategorien)
     soll = [_aeusserungen(ebene2, auswahl, zeichen)
             for auswahl in ([[k] for k in kategorien] if einzeln else [kategorien])]
-    if zeichen and set(soll) == {x} or titel and x in (
-            _aeusserungen(ebene2, titel, zeichen), _aeusserungen(ebene2, titel)):
+    if zeichen and set(soll) == {x} or \
+            titel and x == _aeusserungen(ebene2, titel, zeichen or ("gesamt",)):
+        if zeichen and not eindeutig:
+            return _unvollstaendig(stelle, gefunden)
         return K.Befund(
             "zaehl", "warnung", stelle.ort,
             f"{gefunden!r} zählt einen Teil der Äußerungen.",
@@ -1516,6 +1531,7 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
         soll_text = "zusammen " * (len(kategorien) > 1) \
             + f"{sum(je_kategorie)} Äußerungen"
     anteil = RE_ANTEIL.search(vorspann)
+    eingeschraenkt = False
     if anteil and zahl == gesamt and fundort in IM_SATZ:
         zahl = _ganzzahl(anteil.group(1))
         gefunden = " ".join(absatz[anteil.start():treffer.end()].split())
@@ -1529,6 +1545,14 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
             soll_text += ", davon passend bewertet " + ", ".join(map(str, bewertet))
             bewertet = set(bewertet) if len(set(bewertet)) == 1 else set()
             soll = bewertet if nur_bewertung else soll | bewertet
+            eingeschraenkt = not nur_bewertung
+            if eingeschraenkt and zahl not in soll and zahl < max(bewertet, default=0):
+                return befund(
+                    "warnung", f"{gefunden!r} passt nicht zu den Bewertungen im "
+                               f"Sheet Aussagen. Kategorie {aufzaehlung} hat "
+                               f"{soll_text}.",
+                    "Der Absatz schränkt die Angabe weiter ein, etwa auf eine "
+                    "Gruppe. Prüfe sie von Hand.")
     elif zahl == gesamt and zahl not in soll:
         rolle = _rolle_der_gesamtzahl(
             vorspann, RE_SATZENDE.split(absatz[treffer.end():])[0], fundort,
@@ -1561,6 +1585,8 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
             f"Im Sheet Aussagen stehen insgesamt {gesamt} Äußerungen."
             + " Ist die Gesamtzahl gemeint, schreibe „von insgesamt "
               f"{gesamt} Äußerungen“." * (zahl == gesamt))
+    if eingeschraenkt:
+        return _unvollstaendig(stelle, gefunden)
     # Bei „9 von 32 Äußerungen in 1.1“ ist die 9 schon verglichen.
     if not (anteil and _ganzzahl(treffer.group(1)) == gesamt and fundort in IM_SATZ):
         teil = _pruefe_anteil(stelle, absatz, treffer, kategorien, kontext)
