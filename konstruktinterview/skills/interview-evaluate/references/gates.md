@@ -216,6 +216,11 @@ Arbeitsmappe. In „1 positive, 3 negative und 2 neutrale Äußerungen“ prüft
 Zahl. Ein anderes Beiwort wie „weitere“ wertet es nicht aus und meldet eine
 Warnung.
 
+Nennt ein Satz mehrere Zahlen, gilt die Kategorie der vorigen Zahl weiter, bis
+der Satz eine andere Kategorie nennt oder von der ganzen Arbeitsmappe spricht,
+etwa mit „insgesamt“, „in der Arbeitsmappe“ oder „über alle Kategorien“. Eine
+Verneinung gilt nur für ihre eigene Zahl.
+
 | Beispiel (neun Äußerungen in 1.1, davon drei negativ) | Ergebnis |
 |---|---|
 | „In 1.1 stehen 3 negative Äußerungen.“ | in Ordnung in der Prozessnotiz, Warnung im Ergebnisdokument |
@@ -225,6 +230,9 @@ Warnung.
 | „1.1 umfasst 9 Äußerungen und ist überwiegend kritisch.“ | wie das erste Beispiel |
 | „2 negative Äußerungen in 1.1 betreffen den Zeitplan.“ | Warnung: Das Gate wertet die Einschränkung nicht aus |
 | „In 1.1 stehen 4 weitere Äußerungen.“ | Warnung: Die 4 ist nicht gegengeprüft |
+| „In 1.1 sind 6 Äußerungen nicht negativ und 3 Äußerungen negativ.“ | wie das erste Beispiel |
+| „In 1.1 sind 3 Äußerungen negativ, in der Arbeitsmappe sind 3 Äußerungen negativ.“ | Fehler: Die zweite 3 gilt für alle Kategorien |
+| „In 1.1 sind 3 Äußerungen negativ, in 1.2 sind es 2 Äußerungen.“ (1.2: sieben Äußerungen, zwei negativ) | Warnung: Nenne die Bewertung bei jeder Zahl |
 
 **Anteile an Äußerungen.** „3 von 9 Äußerungen“ zählt keine Personen, die 9 muss
 deshalb nicht N sein. Das Gate vergleicht die 9 wie jede Äußerungszahl. Die 3
