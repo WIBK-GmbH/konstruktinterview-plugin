@@ -157,6 +157,7 @@ gegengeprüft. Keine Zahl wird getippt.**
 | Plausibilität | `max(a, b, c, d) ≤ X ≤ N` in jeder Zählzeile |
 | Unterthemen | jede `X von N`-Angabe im Management Summary ≤ Personenzahl ihrer Kategorie |
 | Gesamtzahl Äußerungen | dokumentweit identisch und gleich der Zeilenzahl in `Aussagen` |
+| Äußerungen je Kategorie | eine Äußerungszahl neben einer Kategorie gleich der Zeilenzahl dieser Kategorie in `Aussagen` |
 | Stichprobe | N und Gruppengrößen gleich der Registry, Registry gleich dem Pseudonymschlüssel |
 | Bezugsgröße | einheitliche Schreibweise `X von N Personen` im ganzen Dokument, nicht „9 Personen“ neben „9 von 14“ neben „(11 von 14 Personen)“ |
 | Zähleinheit | jede Zahl deklariert, ob sie Personen oder Äußerungen zählt; Äußerungszahlen nur an den zwei zugelassenen Stellen |
@@ -169,6 +170,20 @@ Textfeld, derselben Tabellenreihe oder demselben Abschnitt. Vertauschte
 Zählzeilen auf einer Karte sind deshalb ein Fehler. Steht die Nummer nicht dort
 und nennt die Folie mehrere Unterkategorien, meldet das Gate eine Warnung: Die
 Zahl passt zu einer der Kategorien, die Zuordnung ist nicht geprüft.
+
+**Zuordnung der Äußerungszahl.** Nennt der Satz oder die Tabellenzeile eine
+Unter- oder Hauptkategorie, vergleicht das Gate die Zahl mit den Äußerungen
+dieser Kategorie. Steht dort keine, gilt wie bei der Zählzeile die nächste Zeile
+darüber, die mit einer Nummer beginnt, danach der Titel. Ohne Kategorie gilt die
+Gesamtzahl.
+
+| Beispiel (32 Äußerungen, davon neun in 1.1) | Ergebnis |
+|---|---|
+| „In Kategorie 1.1 wurden 9 Äußerungen codiert.“ | in Ordnung in der Prozessnotiz, Warnung im Ergebnisdokument |
+| „In Kategorie 1.1 wurden 32 Äußerungen codiert.“ | Fehler |
+| „Auf 1.1 entfallen 9 von 32 Äußerungen.“ | wie das erste Beispiel |
+| „Kategorie 1.1 ist die größte, insgesamt liegen 32 Äußerungen vor.“ | in Ordnung |
+| „32 Äußerungen“ unter der Überschrift „1.1 …“ | Warnung: Kennzeichne die Gesamtzahl, etwa mit „insgesamt“ |
 
 **Zahlen in Zitaten zählen nicht mit.** Sagt eine befragte Person „Bei uns sind
 3 von 5 Kolleginnen gegangen“, ist das keine Bezugsgröße der Auswertung. Das
@@ -247,11 +262,21 @@ wird eine Liste realer Namen, Orte, Einheiten- und Projektbezeichnungen gebildet
 Ein Grep über alle Artefakte muss **null Treffer** liefern.
 
 In der Arbeitsmappe umfasst der Abgleich **jede Zelle aller vier Sheets**, dazu
-Zellkommentare, Blattnamen und die Dokumenteigenschaften der Datei (Titel, Autor,
-zuletzt geändert von). Ein Klarname in der Projektzeile des Info-Sheets, in einer
-Kategorienbezeichnung oder in einer Codierregel geht mit der Mappe genauso an den
-Auftraggeber wie einer in der Spalte `Äußerung`. Vortragsnotizen des
-Ergebnisdokuments liest das Skript nicht; prüfe sie selbst.
+Zellkommentare samt Autor, Blattnamen, Kopf- und Fußzeilen, Textfelder, Links und
+die Dokumenteigenschaften der Datei (Titel, Autor, zuletzt geändert von, Firma).
+Ein Klarname in der Projektzeile des Info-Sheets, in einer Kategorienbezeichnung
+oder in einer Codierregel geht mit der Mappe genauso an den Auftraggeber wie
+einer in der Spalte `Äußerung`.
+
+Im Ergebnisdokument liest das Skript neben dem Folientext auch, was auf der Folie
+nicht zu sehen ist: Vortragsnotizen, Kommentare samt Autor, Alternativtexte,
+Objektnamen, Links, Diagrammdaten mit eingebetteter Arbeitsmappe, SmartArt,
+Folienmaster, Layouts und Dokumenteigenschaften. Über die Vortragsnotizen läuft
+zusätzlich die Kandidatenliste. Die Fundstelle nennt Folie und Bereich, etwa
+„Folie 3 (Notizen)“, oder den Dateiteil, etwa `ppt/commentAuthors.xml`.
+
+**[A]** Text in Bildern und Bildschirmfotos liest das Skript nicht. Prüfe ihn
+selbst.
 
 Die Denylist entsteht **in Schritt 1**, zusammen mit dem Pseudonymschlüssel, und
 wird beiden Skripten als `--denylist` übergeben. Ohne sie entfällt der

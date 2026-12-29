@@ -50,7 +50,8 @@ GATES
               Unterkategorie, deren Nummer vor der Zählzeile steht; Prüfregel
               max(a, b, c, d) <= X <= N; Unterthemen <= Personenzahl ihrer
               Kategorie; Gesamtzahl der Äußerungen dokumentweit gleich der
-              Zeilenzahl im Sheet Aussagen;
+              Zeilenzahl im Sheet Aussagen; eine Äußerungszahl neben einer
+              Kategorie gleich der Zeilenzahl dieser Kategorie;
               keine Prozentangaben der Auswertung
   zitat       jedes Zitat gegen den *-Pool der Arbeitsmappe, Status
               VERIFIED / SMOOTHING_OK / DRIFT / NOT_FOUND, dazu Herkunft aus
@@ -98,9 +99,11 @@ ZEILENUMBRÜCHE IM BERICHT
 DENYLIST
   Textdatei, ein Begriff je Zeile, Zeilen mit # sind Kommentare. Klarnamen,
   Ortsnamen, Einheiten- und Projektbezeichnungen. Ein Treffer ist blockierend.
-  Geprüft werden das Ergebnisdokument, der Bericht und die ganze Arbeitsmappe:
-  jede Zelle aller Sheets, Zellkommentare, Blattnamen und die
-  Dokumenteigenschaften der Datei.
+  Geprüft werden der Bericht, das ganze Ergebnisdokument und die ganze
+  Arbeitsmappe. Dazu gehört, was nicht sofort zu sehen ist: Vortragsnotizen,
+  Kommentare und ihre Autoren, Alternativtexte, Links, Diagrammdaten,
+  Folienmaster, Kopf- und Fußzeilen, Blattnamen und Dokumenteigenschaften.
+  Text in Bildern liest das Skript nicht.
   Ohne --denylist meldet das Protokoll „Denylist-Gate nicht geprüft“.
 
 PSEUDONYMSCHLÜSSEL (--key)
@@ -191,6 +194,14 @@ RE_DELTA = re.compile(r"\bdelta\b", re.IGNORECASE)
 RE_EINHEITEN = re.compile(
     r"(?<![\d.])(\d{1,3}(?:\.\d{3})+|\d+)\s*(?:codierte\s+)?"
     r"(Äußerungen|Aussagen|Codiereinheiten)", re.IGNORECASE)
+# „9 von “ oder „9 von den “ direkt vor einer Äußerungszahl
+RE_ANTEIL = re.compile(r"(\d+)\s+von\s+(?:(?:den|insgesamt|allen)\s+)*$")
+# Wort direkt vor der Zahl, das sie als Gesamtzahl kennzeichnet
+RE_GESAMTZAHL = re.compile(
+    r"\b(?:von|aus|der|den|die|alle[nr]?|sämtliche[nr]?)\s+(?:insgesamt\s+)?$",
+    re.IGNORECASE)
+RE_HAUPTKATEGORIE = re.compile(
+    r"\b(?:Haupt|Ober)?kategorie\s+(\d+)\b(?![.,]\d)", re.IGNORECASE)
 RE_KENNUNG_IM_TEXT = re.compile(r"\bP\d{2}\b")
 # Bewertungsmarker vor einem Zitat, etwa „+  „…“.
 RE_ZITATMARKER = re.compile(r"^\s*([+\-o>])\s{1,3}(?=[„\"»‹])")
@@ -451,6 +462,58 @@ def stellen_aus_pptx(pfad: str, artefakt: str = "Deck") -> list[Stelle]:
                                       absatz, form_text, seite_text,
                                       index == letzter, titel, davor))
     return stellen
+
+
+NOTIZEN = "Notizen"
+# Teile einer Präsentation, auf die mehrere Folien verweisen
+GETEILTE_TEILE = ("ppt/slides/", "ppt/slideLayouts/", "ppt/slideMasters/",
+                  "ppt/notesMasters/", "ppt/theme/")
+TEILE_DER_FOLIE = (("ppt/notesSlides/", NOTIZEN), ("ppt/comments", "Kommentar"),
+                   ("ppt/charts/", "Diagramm"), ("ppt/diagrams/", "SmartArt"),
+                   ("ppt/embeddings/", "eingebettete Datei"))
+
+
+def verborgene_texte_aus_pptx(pfad: str) -> list[tuple[str, str]]:
+    """Liefert die Texte einer Präsentation, die nicht im Folientext stehen.
+
+    Vortragsnotizen, Kommentare, Alternativtexte, Links, Diagrammdaten,
+    Folienmaster und Dokumenteigenschaften gehen mit der Datei an den
+    Auftraggeber. Nur das Anonymisierungs-Gate liest sie: Sie gehören nicht zum
+    Text der Auswertung, den die übrigen Gates prüfen.
+    """
+    from pptx import Presentation
+    folien: dict[str, int] = {}
+    folientext: dict[str, str] = {}
+    for nummer, folie in enumerate(Presentation(pfad).slides, start=1):
+        formen: list[tuple[list[str], list[str]]] = []
+        for shape in folie.shapes:
+            _formtexte_aus_shape(shape, formen)
+        offen = [folie.part]
+        while offen:
+            teil = offen.pop()
+            name = str(teil.partname).lstrip("/")
+            if name in folien or teil is not folie.part \
+                    and name.startswith(GETEILTE_TEILE):
+                continue
+            folien[name] = nummer
+            offen += [r.target_part for r in teil.rels.values()
+                      if not r.is_external]
+        folientext[str(folie.part.partname).lstrip("/")] = "\n".join(
+            K.normtext("\n".join(absaetze)) for _, absaetze in formen)
+    stellen: list[tuple[str, str]] = []
+    for teil, art, text in K.texte_des_pakets(pfad):
+        if not art and K.normtext(text) in folientext.get(teil, ""):
+            continue
+        if art.startswith("Dokumenteigenschaft") and teil not in folien:
+            stellen.append((art, text))
+        elif teil in folien:
+            bereich = next((name for anfang, name in TEILE_DER_FOLIE
+                            if teil.startswith(anfang)), "")
+            zusatz = ", ".join(filter(None, (bereich, art))) or "weiterer Text"
+            stellen.append((f"Folie {folien[teil]} ({zusatz})", text))
+        else:
+            stellen.append((f"{teil} ({art})" if art else teil, text))
+    return list(dict.fromkeys(stellen))
 
 
 def _tabellenzeilen(zeilen: list[str]) -> set[int]:
@@ -904,6 +967,107 @@ def _gruppen_bezugsgroesse(stelle: Stelle, absatz: str, treffer, gruppen: dict,
         f"{len(gruppen[andere])} Personen. Prüfe die Zuordnung.")
 
 
+def _genannte_kategorien(text: str, bekannte) -> list[tuple[str, int, int]]:
+    """Unter- und Hauptkategorien im Text mit Anfang und Ende der Nummer."""
+    haupt = {k.split(".")[0] for k in bekannte}
+    funde = [(t.group(0), *t.span()) for t in RE_KATNUMMER.finditer(text)
+             if t.group(0) in bekannte]
+    funde += [(t.group(1), *t.span(1)) for t in RE_HAUPTKATEGORIE.finditer(text)
+              if t.group(1) in haupt]
+    return sorted(funde, key=lambda fund: fund[1])
+
+
+def _bezug_der_einheitenzahl(stelle: Stelle, absatz: str, treffer,
+                             bekannte) -> tuple[list[str], str, str]:
+    """Kategorien, die eine Äußerungszahl beschreibt.
+
+    Rückgabe: Kategorien, Fundort (``satz``, ``zeile``, ``titel`` oder leer) und
+    bei ``satz`` der Text zwischen Kategorie und Zahl. Im Satz teilen die
+    Äußerungszahlen den Text in Abschnitte; beginnt er mit einer Kategorie,
+    gehört zu jeder Zahl der Abschnitt davor, sonst der danach. Ohne Kategorie
+    im Satz gilt die nächste Zeile darüber, die mit einer Nummer beginnt, sonst
+    der Titel.
+    """
+    zeile, davor, danach = _satzkontext(absatz, treffer)
+    anfang = absatz.rfind("\n", 0, treffer.start()) + 1
+    vorn = RE_SATZENDE.split(absatz[anfang:treffer.start()])[-1]
+    hinten = RE_SATZENDE.split(absatz[treffer.end():anfang + len(zeile)])[0]
+    vorn, hinten = f"{davor}\n{vorn}", f"{hinten}\n{danach}"
+    grenzen = [t.span() for t in RE_EINHEITEN.finditer(vorn)] or [(len(vorn), 0)]
+    if _genannte_kategorien(vorn[:grenzen[0][0]], bekannte):
+        abschnitt = vorn[grenzen[-1][1]:]
+        funde = _genannte_kategorien(abschnitt, bekannte)
+        zwischen = abschnitt[funde[-1][2]:] if funde else ""
+    else:
+        folgende = RE_EINHEITEN.search(hinten)
+        abschnitt = hinten[:folgende.start()] if folgende else hinten
+        funde = _genannte_kategorien(abschnitt, bekannte)
+        zwischen = abschnitt[:funde[0][1]] if funde else ""
+    if funde:
+        return list(dict.fromkeys(f[0] for f in funde)), "satz", zwischen
+    for frueher in reversed(stelle.davor + absatz[:anfang].splitlines()):
+        kopf = RE_KATZEILE.match(frueher)
+        if kopf and kopf.group(1) in bekannte:
+            return [kopf.group(1)], "zeile", ""
+    im_titel = {f[0] for f in _genannte_kategorien(stelle.titel, bekannte)}
+    return (list(im_titel), "titel", "") if len(im_titel) == 1 else ([], "", "")
+
+
+def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
+                          kontext: dict) -> K.Befund | None:
+    """Prüft eine Äußerungszahl gegen die Gesamtzahl oder die ihrer Kategorie."""
+    gesamt = kontext["einheiten"]
+    zahl = int(treffer.group(1).replace(".", ""))
+    gefunden = " ".join(treffer.group(0).split())
+    kategorien, fundort, zwischen = _bezug_der_einheitenzahl(
+        stelle, absatz, treffer, set(kontext["kategorien"]))
+
+    def befund(schwere, text, detail=""):
+        return K.Befund("zaehl", schwere, stelle.ort, text, detail)
+
+    if not kategorien:
+        return None if zahl == gesamt else befund(
+            "fehler", f"Die genannte Zahl {gefunden!r} entspricht nicht der "
+                      f"Zeilenzahl im Sheet Aussagen ({gesamt}).")
+
+    je_kategorie = [sum(werte["gesamt"] for nummer, werte in kontext["ebene2"].items()
+                        if f"{nummer}.".startswith(f"{kategorie}."))
+                    for kategorie in kategorien]
+    namen = ", ".join(kategorien)
+    soll = {sum(je_kategorie)}
+    if len(set(je_kategorie)) == 1:
+        soll.add(je_kategorie[0])
+    vorspann = absatz[:treffer.start()]
+    anteil = RE_ANTEIL.search(vorspann)
+    if anteil and zahl == gesamt and fundort == "satz":
+        zahl = int(anteil.group(1))
+        gefunden = f"{zahl} von {gefunden}"
+    elif zahl == gesamt and zahl not in soll:
+        if RE_GESAMTZAHL.search(vorspann):
+            return None
+        teilsatz = re.split(r"[,;.\n]", vorspann)[-1] \
+            + re.split(r"[,;.\n]", absatz[treffer.end():])[0]
+        getrennt = re.search(r"[,;]", zwischen) \
+            and not zwischen.rstrip().endswith(":")
+        if fundort != "satz" or getrennt:
+            return None if "gesamt" in teilsatz.casefold() else befund(
+                "warnung",
+                f"{gefunden!r} ist die Gesamtzahl, steht aber bei Kategorie "
+                f"{namen} ({sum(je_kategorie)} Äußerungen).",
+                "Kennzeichne die Gesamtzahl, etwa mit „insgesamt“.")
+    if zahl not in soll:
+        return befund(
+            "fehler", f"Die genannte Zahl {gefunden!r} passt nicht zu Kategorie "
+                      f"{namen} ({sum(je_kategorie)} Äußerungen).",
+            f"Im Sheet Aussagen stehen insgesamt {gesamt} Äußerungen.")
+    if stelle.artefakt == "Deck":
+        return befund(
+            "warnung", f"{gefunden!r} zählt Äußerungen einer Kategorie.",
+            "Das Ergebnisdokument nennt Äußerungen nur als Gesamtzahl. Befunde "
+            "stehen als 'X von N Personen'.")
+    return None
+
+
 def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
     """Vergleicht die Zahlen der Artefakte mit der Arbeitsmappe.
 
@@ -1005,6 +1169,12 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
                 continue
             x, n = int(treffer.group(1)), int(treffer.group(2))
             gefunden = " ".join(treffer.group(0).split())
+            einheiten = RE_EINHEITEN.match(absatz, treffer.start(2))
+            if einheiten and n == kontext["einheiten"] and \
+                    _bezug_der_einheitenzahl(stelle, absatz, einheiten,
+                                             bekannte)[1] == "satz":
+                # „9 von 32 Äußerungen in 1.1“ prüft _pruefe_einheitenzahl.
+                continue
             if n != n_personen:
                 gruppe, hinweis = _gruppen_bezugsgroesse(
                     stelle, absatz, treffer, gruppen, n)
@@ -1061,20 +1231,16 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
                     re.match(r"\s*[:\d]", absatz[treffer.end():]):
                 # Zwei Zeilen mit Kopfdaten: „Stand: 5“ und „Aussagen: 23“.
                 continue
-            gefunden = " ".join(treffer.group(0).split())
-            zahl = int(roh)
-            if zahl != kontext["einheiten"]:
-                if delta:
-                    befunde.append(K.Befund(
-                        "zaehl", "warnung", stelle.ort,
-                        f"Die Zahl {gefunden!r} stammt aus einem früheren "
-                        "Stand und steht im Delta-Kontext; sie wird nicht gegen die "
-                        "Arbeitsmappe geprüft."))
-                    continue
-                befunde.append(K.Befund(
-                    "zaehl", "fehler", stelle.ort,
-                    f"Die genannte Zahl {gefunden!r} entspricht nicht der "
-                    f"Zeilenzahl im Sheet Aussagen ({kontext['einheiten']})."))
+            befund = _pruefe_einheitenzahl(stelle, absatz, treffer, kontext)
+            if befund and befund.blockierend and delta:
+                gefunden = " ".join(treffer.group(0).split())
+                befund = K.Befund(
+                    "zaehl", "warnung", stelle.ort,
+                    f"Die Zahl {gefunden!r} stammt aus einem früheren "
+                    "Stand und steht im Delta-Kontext; sie wird nicht gegen die "
+                    "Arbeitsmappe geprüft.")
+            if befund:
+                befunde.append(befund)
 
         ausserhalb = ohne_zitate(stelle.absatz)
         if re.search(r"\d\s*(%|Prozent)", ausserhalb):
@@ -1687,18 +1853,24 @@ def gate_kongruenz(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
     return befunde
 
 
-def gate_anonym(stellen: list[Stelle], kontext: dict,
-                denylist: list[str]) -> list[K.Befund]:
+def gate_anonym(stellen: list[Stelle], kontext: dict, denylist: list[str],
+                verborgen: list[tuple[str, str]] = ()) -> list[K.Befund]:
+    """Gleicht alle Texte mit der Denylist ab und meldet weitere Kandidaten.
+
+    ``verborgen`` sind die Texte der Präsentation außerhalb der Folien, siehe
+    ``verborgene_texte_aus_pptx``.
+    """
     befunde: list[K.Befund] = []
     dokument = [(s.ort, s.absatz) for s in stellen]
-    for ort, text in dokument + kontext["mappe"]["textstellen"]:
+    for ort, text in [*dokument, *verborgen, *kontext["mappe"]["textstellen"]]:
         for begriff in K.denylist_treffer(text, denylist):
             befunde.append(K.Befund(
                 "anonym", "fehler", ort, f"Denylist-Treffer: {begriff!r}.",
                 text[:110]))
     # Die Muster der Kandidatenliste beschreiben gesprochene Sprache. Sie laufen
-    # deshalb nur über Endartefakte, Äußerungen und Ankerbeispiele.
-    quellen = list(dokument)
+    # deshalb nur über Endartefakte samt Notizen, Äußerungen und Ankerbeispiele.
+    quellen = dokument + [(ort, text) for ort, text in verborgen
+                          if ort.endswith(f"({NOTIZEN})")]
     quellen += [(f"Aussagen!{z['excel_zeile']}", str(z["aeusserung"] or ""))
                 for z in kontext["zeilen"]]
     quellen += [(f"Kategoriensystem!{k['excel_zeile']}", str(k["ankerbeispiel"] or ""))
@@ -2059,6 +2231,9 @@ def main(argv=None) -> int:
             stellen += stellen_laden(args.deck, "Deck")
         if args.report:
             stellen += stellen_laden(args.report, "Bericht")
+        verborgen = [stelle for pfad in (args.deck, args.report)
+                     if pfad and pfad.lower().endswith((".pptx", ".potx"))
+                     for stelle in verborgene_texte_aus_pptx(pfad)]
         baseline = stellen_laden(args.baseline, "Baseline") if args.baseline else None
     except (K.KernFehler, json.JSONDecodeError) as fehler:
         sys.stderr.write(f"FEHLER: {fehler}\n")
@@ -2081,9 +2256,9 @@ def main(argv=None) -> int:
             befunde += gate_kongruenz(stellen, kontext)
     if "anonym" in aktiv or args.gate == "alle":
         if denylist:
-            befunde += gate_anonym(stellen, kontext, denylist)
+            befunde += gate_anonym(stellen, kontext, denylist, verborgen)
         else:
-            befunde += gate_anonym(stellen, kontext, [])
+            befunde += gate_anonym(stellen, kontext, [], verborgen)
             befunde.append(K.Befund(
                 "anonym", "warnung", "Aufruf",
                 "Denylist-Gate nicht geprüft.",
