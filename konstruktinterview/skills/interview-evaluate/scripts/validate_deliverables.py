@@ -356,6 +356,11 @@ RE_PERSONENANGABE = re.compile(
     r"\d{1,3}\b(?![.,:]\d|\. ?(?:Jan|Feb|März|Apr|Mai|Jun|Jul|Aug|Sep|Okt|Nov|Dez)"
     r"| ?(?:%|(?:Min|Std|Stunden|Tage|Wochen|Monate|Jahre|Uhr|[Mm]al\b|Seiten|Fragen"
     r"|Prozent|Personen)))(?: von \d+\b)?")
+# „1. Gespräch mit dem Betriebsrat führen“ am Anfang einer Zeile, Zelle oder
+# Aufzählung; das Wort dahinter entscheidet
+RE_LISTENPUNKT_GESPRAECH = re.compile(
+    r"((?:^|[|:;])(?:[^\w|:;]|_)*)\d{1,3}\."
+    r"(?= ?(?:Interview|Gespräch|Person|Befragte[rn]?|Teilnehmer(?:in)?) ([^\W\d_]+))")
 RE_PERSONENBEREICH = re.compile(
     r"\b(?:P|(?:Interviews?|Personen) )0*(\d{1,3}) ?(?:bis|[–—-]) ?P?0*(\d{1,3})(?!\d)")
 # Personenzahl am Anfang einer Klammer oder Zeile: „(3 von 6)“, „(3 von 6,
@@ -2468,18 +2473,12 @@ def _personenangaben(text: str, n: int) -> list[str]:
     „P01 bis P14“ nennt keine einzelne Person, wenn es alle Befragten umfasst,
     und „1. Gespräch mit dem Betriebsrat führen“ ist ein Listenpunkt.
     """
+    text = " ".join(RE_LISTENPUNKT_GESPRAECH.sub(
+        lambda t: t[0] if t[2].casefold() in HERKUNFTSWORT else t[1] + " ",
+        _ohne_hervorhebung(zeile)) for zeile in text.splitlines())
     text = RE_PERSONENBEREICH.sub(
-        lambda t: " " if int(t[2]) - int(t[1]) + 1 >= n else t[0],
-        _ohne_hervorhebung(text))
-
-    def listenpunkt(treffer):
-        folgt = re.match(r"[^\S\n]+([^\W\d_]+)", text[treffer.end():])
-        return treffer[0][0].isdigit() and folgt \
-            and folgt[1].casefold() not in HERKUNFTSWORT \
-            and not re.search(r"\w", text[:treffer.start()].rpartition("\n")[2])
-
-    return list(dict.fromkeys(t[0] for t in RE_PERSONENANGABE.finditer(text)
-                              if not listenpunkt(t)))
+        lambda t: " " if int(t[2]) - int(t[1]) + 1 >= n else t[0], text)
+    return list(dict.fromkeys(t[0] for t in RE_PERSONENANGABE.finditer(text)))
 
 
 def _herkunft(text: str, muster, n: int) -> tuple[list[str], bool]:
@@ -2489,7 +2488,7 @@ def _herkunft(text: str, muster, n: int) -> tuple[list[str], bool]:
     Fertigung trägt den Umzug“ sagt mehr.
     """
     rest = _ohne_hervorhebung(text)
-    personen = _personenangaben(rest, n)
+    personen = _personenangaben(text, n)
     for person in personen:
         rest = rest.replace(person, " ")
     gruppen: list[str] = []
