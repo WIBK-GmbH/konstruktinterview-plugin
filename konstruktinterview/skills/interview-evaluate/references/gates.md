@@ -209,6 +209,35 @@ Eine Anzahl ohne das Wort „Äußerungen“, „Aussagen“ oder „Codiereinhe
 vergleicht das Gate nicht, etwa die 9 in „Von den 32 Äußerungen entfallen 9 auf
 1.1“. Prüfe sie von Hand oder schreibe „9 von 32 Äußerungen“.
 
+**Zahlen mit Bewertung.** „3 negative Äußerungen“ und „3 Äußerungen sind negativ“
+zählen nur die negativen. Das Gate vergleicht die Zahl deshalb mit den so
+bewerteten Äußerungen der Kategorie, ohne Kategorie mit denen der ganzen
+Arbeitsmappe. In „1 positive, 3 negative und 2 neutrale Äußerungen“ prüft es jede
+Zahl. Ein anderes Beiwort wie „weitere“ wertet es nicht aus und meldet eine
+Warnung.
+
+Nennt ein Satz mehrere Zahlen, gilt die Kategorie der vorigen Zahl weiter, bis
+der Satz eine andere Kategorie nennt oder von der ganzen Arbeitsmappe spricht,
+etwa mit „insgesamt“, „in der Arbeitsmappe“ oder „über alle Kategorien“. Eine
+Verneinung gilt nur für ihre eigene Zahl. Nennt der Satz neben ihr eine Bewertung
+ohne „nicht“, zählt nur diese: „positiv und nicht negativ“ meint die positiven.
+
+| Beispiel (neun Äußerungen in 1.1, davon drei negativ) | Ergebnis |
+|---|---|
+| „In 1.1 stehen 3 negative Äußerungen.“ | in Ordnung in der Prozessnotiz, Warnung im Ergebnisdokument |
+| „In 1.1 stehen 4 negative Äußerungen.“ | Fehler: Drei Äußerungen sind negativ |
+| „In 1.1 sind 4 Äußerungen negativ.“ | wie das zweite Beispiel |
+| „In 1.1 sind 9 Äußerungen negativ.“ | Warnung: Neun ist die Zahl aller Äußerungen in 1.1 |
+| „1.1 umfasst 9 Äußerungen und ist überwiegend kritisch.“ | wie das erste Beispiel |
+| „2 negative Äußerungen in 1.1 betreffen den Zeitplan.“ | Warnung: Das Gate wertet die Einschränkung nicht aus |
+| „In 1.1 stehen 4 weitere Äußerungen.“ | Warnung: Die 4 ist nicht gegengeprüft |
+| „In 1.1 sind 6 Äußerungen nicht negativ und 3 Äußerungen negativ.“ | wie das erste Beispiel |
+| „In 1.1 sind 3 Äußerungen negativ und nicht positiv.“ | wie das erste Beispiel |
+| „In 1.1 sind 3 Äußerungen nicht positiv und negativ.“ | Warnung: Der Satz lässt offen, was „nicht“ ausschließt |
+| „In 1.1 sind 3 negative Äußerungen und 2 negative Äußerungen in 1.2.“ (1.2: zwei negativ) | wie das erste Beispiel |
+| „In 1.1 sind 3 Äußerungen negativ, in der Arbeitsmappe sind 3 Äußerungen negativ.“ | Fehler: Die zweite 3 gilt für alle Kategorien |
+| „In 1.1 sind 3 Äußerungen negativ, in 1.2 sind es 2 Äußerungen.“ (1.2: sieben Äußerungen, zwei negativ) | Warnung: Nenne die Bewertung bei jeder Zahl |
+
 **Anteile an Äußerungen.** „3 von 9 Äußerungen“ zählt keine Personen, die 9 muss
 deshalb nicht N sein. Das Gate vergleicht die 9 wie jede Äußerungszahl. Die 3
 vergleicht es, wenn derselbe Teilsatz eine Bewertung nennt: positiv, negativ oder
