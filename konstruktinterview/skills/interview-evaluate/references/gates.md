@@ -209,6 +209,23 @@ Eine Anzahl ohne das Wort „Äußerungen“, „Aussagen“ oder „Codiereinhe
 vergleicht das Gate nicht, etwa die 9 in „Von den 32 Äußerungen entfallen 9 auf
 1.1“. Prüfe sie von Hand oder schreibe „9 von 32 Äußerungen“.
 
+**Zahlen mit Bewertung.** „3 negative Äußerungen“ und „3 Äußerungen sind negativ“
+zählen nur die negativen. Das Gate vergleicht die Zahl deshalb mit den so
+bewerteten Äußerungen der Kategorie, ohne Kategorie mit denen der ganzen
+Arbeitsmappe. In „1 positive, 3 negative und 2 neutrale Äußerungen“ prüft es jede
+Zahl. Ein anderes Beiwort wie „weitere“ wertet es nicht aus und meldet eine
+Warnung.
+
+| Beispiel (neun Äußerungen in 1.1, davon drei negativ) | Ergebnis |
+|---|---|
+| „In 1.1 stehen 3 negative Äußerungen.“ | in Ordnung in der Prozessnotiz, Warnung im Ergebnisdokument |
+| „In 1.1 stehen 4 negative Äußerungen.“ | Fehler: Drei Äußerungen sind negativ |
+| „In 1.1 sind 4 Äußerungen negativ.“ | wie das zweite Beispiel |
+| „In 1.1 sind 9 Äußerungen negativ.“ | Warnung: Neun ist die Zahl aller Äußerungen in 1.1 |
+| „1.1 umfasst 9 Äußerungen und ist überwiegend kritisch.“ | wie das erste Beispiel |
+| „2 negative Äußerungen in 1.1 betreffen den Zeitplan.“ | Warnung: Das Gate wertet die Einschränkung nicht aus |
+| „In 1.1 stehen 4 weitere Äußerungen.“ | Warnung: Die 4 ist nicht gegengeprüft |
+
 **Anteile an Äußerungen.** „3 von 9 Äußerungen“ zählt keine Personen, die 9 muss
 deshalb nicht N sein. Das Gate vergleicht die 9 wie jede Äußerungszahl. Die 3
 vergleicht es, wenn derselbe Teilsatz eine Bewertung nennt: positiv, negativ oder
