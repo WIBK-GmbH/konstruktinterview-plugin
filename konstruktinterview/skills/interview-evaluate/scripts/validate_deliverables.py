@@ -172,6 +172,7 @@ RE_ZAEHLZEILE = re.compile(
     r"(\d+)\s+von\s+(\d+)\s*(Personen)?\s*\(\s*(\d+)\s*\+\s*,\s*(\d+)\s*-\s*,"
     r"\s*(\d+)\s*o\s*,\s*(\d+)\s*>\s*\)")
 RE_VON = re.compile(r"(\d+)\s+von\s+(\d+)")
+RE_SATZENDE = re.compile(r"[.!?](?:\s+|$)")
 RE_KATNUMMER = re.compile(r"\b\d+\.\d{1,2}\b")
 # Zeile, die mit der Nummer einer Unterkategorie beginnt, auch hinter
 # Aufzählungszeichen, Tabellenstrich oder Überschriftenmarke.
@@ -743,17 +744,46 @@ def _kategorien_der_zaehlzeile(stelle: Stelle, vorspann: str,
     return nummern, len(nummern) == 1
 
 
-def _umfeld(stelle: Stelle) -> str:
-    """Absatz, Formkontext und, bei Folien, der Text der ganzen Folie.
+def _satzkontext(absatz: str, treffer) -> tuple[str, str, str]:
+    """Zeile einer Zahl und der Satzteil in den Zeilen davor und danach.
 
-    Zitate bleiben außen vor: Ein Gruppenname, den eine befragte Person nennt,
-    erklärt keine Bezugsgröße.
+    Ein Absatz einer Markdown-Datei kann ein umbrochener Satz sein oder aus
+    Zeilen mit je eigener Angabe bestehen. Zeilen mit einer eigenen Zahl und
+    Zeilen hinter einem Satzende gehören deshalb nicht zum Kontext. Steht vor
+    der Zahl eine Rubrik wie „Gesamt:“, beginnt der Kontext mit ihrer Zeile.
     """
-    teile = [stelle.absatz, stelle.form_text]
-    if stelle.seite:
-        teile.append(stelle.seite_text)
-    return "\n".join(ohne_zitate(teil, ZITAT_MINDESTLAENGE)
-                     for teil in teile).casefold()
+    anfang = absatz.rfind("\n", 0, treffer.start()) + 1
+    schluss = absatz.find("\n", treffer.end())
+    schluss = len(absatz) if schluss < 0 else schluss
+    zeile = absatz[anfang:schluss]
+    vorn = absatz[anfang:treffer.start()]
+    hinten = absatz[treffer.end():schluss]
+    davor: list[str] = []
+    danach: list[str] = []
+    if ":" not in vorn and not RE_SATZENDE.search(vorn) \
+            and not RE_KATZEILE.match(zeile):
+        for nachbar in reversed(absatz[:anfang].splitlines()):
+            if RE_VON.search(nachbar):
+                break
+            teile = RE_SATZENDE.split(nachbar)
+            davor.insert(0, teile[-1])
+            if len(teile) > 1:
+                break
+    folgezeilen = absatz[schluss:].splitlines()[1:]
+    if folgezeilen and not hinten.strip():
+        # Endet die Zeile mit der Zahl, setzt nur ein klein geschriebenes Wort
+        # oder die Zähleinheit den Satz sicher fort.
+        if not re.match(r"[a-zäöü(]|Personen\b", folgezeilen[0]):
+            folgezeilen = []
+    if not RE_SATZENDE.search(hinten):
+        for nachbar in folgezeilen:
+            if ":" in nachbar or RE_VON.search(nachbar) or RE_KATZEILE.match(nachbar):
+                break
+            teile = RE_SATZENDE.split(nachbar)
+            danach.append(teile[0])
+            if len(teile) > 1:
+                break
+    return zeile, "\n".join(davor), "\n".join(danach)
 
 
 def _delta_kontext(stelle: Stelle) -> bool:
@@ -769,19 +799,82 @@ def _delta_kontext(stelle: Stelle) -> bool:
     return bool(RE_DELTA.search(stelle.titel))
 
 
-def _gruppen_bezugsgroesse(stelle: Stelle, gruppen: dict, nenner: int) -> str | None:
-    """Name der Perspektivgruppe, deren Größe der Nenner ist und die im Umfeld steht.
+def _genannte_gruppen(text: str, gruppen: dict) -> set[str]:
+    """Perspektivgruppen, deren Name im Text steht; der längere Name geht vor."""
+    namen = {K.normtext(name).casefold(): name for name in gruppen}
+    if not namen:
+        return set()
+    muster = "|".join(re.escape(n) for n in sorted(namen, key=len, reverse=True))
+    return {namen[t] for t in re.findall(muster, K.normtext(text).casefold())}
+
+
+def _naechste_gruppen(zeile: str, vorn: int,
+                      gruppen: dict) -> set[str]:
+    """Gruppen, die in der Zeile am nächsten bei der Zahl stehen.
+
+    Die Zahlen teilen die Zeile in Abschnitte. Beginnt sie mit einem
+    Gruppennamen („Leitung: 2 von 2, Team: 3 von 3“), gehört zu jeder Zahl der
+    Abschnitt davor, sonst der Abschnitt danach („2 von 2 aus der Leitung“).
+    """
+    grenzen = [t.span() for t in RE_VON.finditer(zeile)]
+    index = sum(1 for start, _ in grenzen if start < vorn)
+    kanten = [0, *(k for paar in grenzen for k in paar), len(zeile)]
+    abschnitte = [_genannte_gruppen(zeile[a:b], gruppen)
+                  for a, b in zip(kanten[::2], kanten[1::2])]
+    davor = list(reversed(abschnitte[:index + 1]))
+    danach = abschnitte[index + 1:]
+    if not abschnitte[0]:
+        davor, danach = danach, davor
+    folge = davor[:1] + danach[:1] + davor[1:] + danach[1:]
+    return next((namen for namen in folge if namen), set())
+
+
+def _gruppen_bezugsgroesse(stelle: Stelle, absatz: str, treffer, gruppen: dict,
+                           nenner: int) -> tuple[str | None, str]:
+    """Name der Perspektivgruppe, deren Größe der Nenner ist, und ein Hinweis.
 
     Eine nach Perspektivgruppen aufgeschlüsselte Tabelle nennt zwangsläufig die
     Gruppengröße als Bezugsgröße („3 von 3"). Das ist keine abweichende
     Bezugsgröße, sondern eine deklarierte: Der Nenner entspricht einer
-    Gruppengröße der Registry und der Gruppenname steht im Umfeld der Stelle.
+    Gruppengröße der Registry und der Gruppenname steht im Umfeld der Zahl,
+    also im Titel, in derselben Zeile, im selben Satz oder auf der Folie.
+
+    Steht näher bei der Zahl eine Gruppe anderer Größe, ist die Zuordnung
+    unklar; der Hinweis nennt dann diese Gruppe. ``absatz`` ist der Text der
+    Stelle ohne Zitate: Ein Gruppenname, den eine befragte Person nennt,
+    erklärt keine Bezugsgröße.
     """
-    umfeld = _umfeld(stelle)
-    for name, kennungen in (gruppen or {}).items():
-        if len(kennungen) == nenner and name.casefold() in umfeld:
-            return name
-    return None
+    passend = {name for name, kennungen in gruppen.items()
+               if len(kennungen) == nenner}
+
+    def genannt(text: str) -> set[str]:
+        return _genannte_gruppen(ohne_zitate(text, ZITAT_MINDESTLAENGE), gruppen)
+
+    def name_aus(namen: set[str]) -> str:
+        return next(name for name in gruppen if name in namen)
+
+    if not passend:
+        return None, ""
+    zeile, davor, danach = _satzkontext(absatz, treffer)
+    vorn = treffer.start() - (absatz.rfind("\n", 0, treffer.start()) + 1)
+    im_titel = genannt(stelle.titel)
+    nah = _naechste_gruppen(zeile, vorn, gruppen) \
+        or _genannte_gruppen(davor, gruppen) or _genannte_gruppen(danach, gruppen)
+    if passend & nah:
+        return name_aus(passend & nah), ""
+    if passend & im_titel and not nah & im_titel:
+        return name_aus(passend & im_titel), ""
+    weiter = passend & (im_titel | _genannte_gruppen(zeile, gruppen))
+    if stelle.seite:
+        weiter |= passend & (genannt(stelle.form_text) | genannt(stelle.seite_text))
+    if not weiter:
+        return None, ""
+    if not nah:
+        return name_aus(weiter), ""
+    andere = name_aus(nah)
+    return name_aus(weiter), (
+        f"Näher bei der Zahl steht die Perspektivgruppe {andere!r} mit "
+        f"{len(gruppen[andere])} Personen. Prüfe die Zuordnung.")
 
 
 def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
@@ -810,7 +903,9 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
             a, b, c, d = (int(treffer.group(i)) for i in (4, 5, 6, 7))
             ist = {"personen": x, "+": a, "-": b, "o": c, ">": d}
             gefunden = " ".join(treffer.group(0).split())
-            gruppe = _gruppen_bezugsgroesse(stelle, gruppen, n) if n != n_personen else None
+            gruppe, hinweis = (
+                _gruppen_bezugsgroesse(stelle, absatz, treffer, gruppen, n)
+                if n != n_personen else (None, ""))
 
             # Delta-Kontext nimmt die Zählzeile unabhängig vom Nenner aus. Eine
             # Neucodierung ändert die Bewertungszahlen, ohne N zu ändern; die
@@ -827,7 +922,7 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
                         "zaehl", "warnung", stelle.ort,
                         f"Zählzeile mit der Bezugsgröße der Perspektivgruppe "
                         f"{gruppe!r}; sie wird nicht gegen die Gesamtstichprobe geprüft.",
-                        gefunden))
+                        f"{gefunden}. {hinweis}" if hinweis else gefunden))
                 else:
                     befunde.append(K.Befund(
                         "zaehl", "warnung", stelle.ort,
@@ -884,13 +979,20 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
             x, n = int(treffer.group(1)), int(treffer.group(2))
             gefunden = " ".join(treffer.group(0).split())
             if n != n_personen:
-                gruppe = _gruppen_bezugsgroesse(stelle, gruppen, n)
+                gruppe, hinweis = _gruppen_bezugsgroesse(
+                    stelle, absatz, treffer, gruppen, n)
                 if gruppe:
                     if x > n:
                         befunde.append(K.Befund(
                             "zaehl", "fehler", stelle.ort,
                             f"{gefunden!r} nennt mehr Personen als die "
                             f"Perspektivgruppe {gruppe!r} umfasst."))
+                    elif hinweis:
+                        befunde.append(K.Befund(
+                            "zaehl", "warnung", stelle.ort,
+                            f"Die Bezugsgröße {gefunden!r} passt zur "
+                            f"Perspektivgruppe {gruppe!r}, die Zuordnung ist aber "
+                            "nicht eindeutig.", hinweis))
                     continue
                 if delta:
                     befunde.append(K.Befund(
@@ -910,11 +1012,10 @@ def gate_zaehl(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
                     "zaehl", "fehler", stelle.ort,
                     f"{gefunden!r} nennt mehr Personen als die Stichprobe umfasst."))
                 continue
-            # Es gilt die Nummer derselben Zeile, sonst die des Absatzes.
-            anfang = absatz.rfind("\n", 0, treffer.start()) + 1
-            zeile = absatz[anfang:].split("\n", 1)[0]
-            treffer_kat = [t for t in RE_KATNUMMER.findall(zeile) if t in bekannte] \
-                or [t for t in RE_KATNUMMER.findall(absatz) if t in bekannte]
+            # Es gilt die Nummer derselben Zeile, sonst die im selben Satz.
+            treffer_kat = next(filter(None, (
+                [t for t in RE_KATNUMMER.findall(teil) if t in bekannte]
+                for teil in _satzkontext(absatz, treffer))), [])
             if len(treffer_kat) == 1:
                 kategorie = treffer_kat[0]
                 if x > ebene1[kategorie]:
@@ -1530,7 +1631,7 @@ def gate_kongruenz(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
         # Zitate ändern sich bei einem Datenupdate nicht.
         absatz = ohne_zitate(stelle.absatz, ZITAT_MINDESTLAENGE)
         unten = K.normtext(absatz).casefold()
-        zahlen = [(int(t.group(1)), int(t.group(2))) for t in RE_VON.finditer(absatz)]
+        zahlen = list(RE_VON.finditer(absatz))
         if not zahlen:
             continue
         for wort in ZAHLWOERTER:
@@ -1540,9 +1641,11 @@ def gate_kongruenz(stellen: list[Stelle], kontext: dict) -> list[K.Befund]:
                     f"Zahlwort {wort!r} steht neben einer Zahlenangabe.",
                     "Nach einem Datenupdate wird die Ziffer ersetzt und der Satz "
                     f"drumherum nicht mitgelesen: {K.normtext(stelle.absatz)[:110]!r}"))
-        for x, n in zahlen:
+        for treffer in zahlen:
+            x, n = int(treffer.group(1)), int(treffer.group(2))
             if n != n_personen:
                 continue
+            unten = K.normtext(" ".join(_satzkontext(absatz, treffer))).casefold()
             if ("nahezu alle" in unten or "große mehrheit" in unten) and x < 0.75 * n:
                 befunde.append(K.Befund(
                     "kongruenz", "warnung", stelle.ort,
