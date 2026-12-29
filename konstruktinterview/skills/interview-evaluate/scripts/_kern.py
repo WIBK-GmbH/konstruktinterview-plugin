@@ -145,6 +145,21 @@ def inhaltswoerter(text: str) -> set[str]:
             if len(wort) > 2 and wort not in FUNKTIONSWOERTER}
 
 
+def denylist_treffer(text: str, denylist: list[str]) -> list[str]:
+    """Liefert die Begriffe der Denylist, die im Text vorkommen.
+
+    Beide Seiten laufen durch ``normtext``: Zeilenumbrüche, geschützte
+    Leerzeichen und zerlegte Umlaute verdecken sonst einen Klarnamen.
+    """
+    unten = normtext(text).casefold()
+    treffer = []
+    for begriff in denylist:
+        gesucht = normtext(begriff).casefold()
+        if gesucht and gesucht in unten:
+            treffer.append(begriff)
+    return treffer
+
+
 def aehnlichkeit(a: str, b: str) -> float:
     """Ähnlichkeitswert 0 bis 1 auf Basis von ``difflib``."""
     matcher = SequenceMatcher(None, a, b)
@@ -179,6 +194,7 @@ def lade_codierung(pfad: str) -> dict:
 
     _pruefe_meta(daten["meta"])
     _pruefe_personen(daten["personen"])
+    _pruefe_stichprobe(daten["meta"], daten["personen"])
     _pruefe_gruppen(daten["perspektivgruppen"], daten["personen"])
     _pruefe_kategoriensystem(daten["kategoriensystem"])
     _pruefe_aussagen(daten["aussagen"], daten["personen"], daten["kategoriensystem"])
@@ -220,6 +236,18 @@ def _pruefe_personen(personen) -> None:
             raise KernFehler(
                 f"Unbekannte Quellenart '{quelle}' bei {kennung}. "
                 "Erlaubt sind: transkript, mitschrift, protokoll, diktat.")
+
+
+def _pruefe_stichprobe(meta, personen) -> None:
+    """Prüft N gegen die Personenliste, bevor ein Skript damit rechnet.
+
+    Ein falsches N verfälscht jede Angabe ``X von N``, ohne dass die Zahlen
+    untereinander unstimmig werden.
+    """
+    if meta["n_personen"] != len(personen):
+        raise KernFehler(
+            f"'meta.n_personen' ist {meta['n_personen']}, in 'personen' stehen "
+            f"{len(personen)} Einträge. Gleiche beide Angaben ab.")
 
 
 def _pruefe_gruppen(gruppen, personen) -> None:
@@ -477,11 +505,44 @@ def zeilenhoehe_katsys(zellen, zeichen_pro_zeile: int = 60,
 # Arbeitsmappe lesen
 # ---------------------------------------------------------------------------
 
+DOKUMENTEIGENSCHAFTEN = {
+    "title": "Titel", "subject": "Thema", "creator": "Autor",
+    "lastModifiedBy": "Zuletzt geändert von", "keywords": "Schlagwörter",
+    "description": "Kommentare", "category": "Kategorie",
+}
+
+
+def textstellen_der_mappe(mappe) -> list[tuple[str, str]]:
+    """Liefert jeden Text der Arbeitsmappe als ``(Ort, Text)``.
+
+    Grundlage des Denylist-Abgleichs. Er läuft über die ganze Mappe, weil ein
+    Klarname auch in einem Projektnamen, einer Definition, einer Codierregel
+    oder einem Zellkommentar steht und nicht nur in den Äußerungen.
+    """
+    stellen = []
+    for blatt in mappe.worksheets:
+        stellen.append((f"Blattname {blatt.title}", blatt.title))
+        for reihe in blatt.iter_rows():
+            for zelle in reihe:
+                ort = f"{blatt.title}!{zelle.coordinate}"
+                if zelle.value is not None:
+                    stellen.append((ort, str(zelle.value)))
+                if zelle.comment is not None:
+                    stellen.append((f"{ort} (Kommentar)",
+                                    f"{zelle.comment.author or ''} "
+                                    f"{zelle.comment.text or ''}"))
+    for feld, name in DOKUMENTEIGENSCHAFTEN.items():
+        wert = getattr(mappe.properties, feld, None)
+        if wert:
+            stellen.append((f"Dokumenteigenschaft {name}", str(wert)))
+    return stellen
+
+
 def lade_arbeitsmappe(pfad: str) -> dict:
     """Liest eine geschriebene Arbeitsmappe zurueck in Datenstrukturen.
 
     Rückgabe: ``{"sheets", "zeilen", "katsys", "auszaehlung", "info",
-    "registry", "n_personen", "formelzellen"}``.
+    "registry", "n_personen", "formelzellen", "textstellen"}``.
     """
     from openpyxl import load_workbook
 
@@ -498,6 +559,7 @@ def lade_arbeitsmappe(pfad: str) -> dict:
                 if isinstance(zelle.value, str) and zelle.value.startswith("="):
                     formelzellen.append(f"{name}!{zelle.coordinate}")
     ergebnis["formelzellen"] = formelzellen
+    ergebnis["textstellen"] = textstellen_der_mappe(mappe)
 
     if "Aussagen" not in mappe.sheetnames:
         raise KernFehler("Der Arbeitsmappe fehlt das Sheet 'Aussagen'.")

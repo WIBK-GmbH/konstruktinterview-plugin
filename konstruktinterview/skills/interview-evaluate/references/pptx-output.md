@@ -130,9 +130,9 @@ gab. Sie beantwortet drei Fragen in drei Karten: was hat sich an der Datenbasis
 geändert, wo haben sich Schwerpunkte verschoben, wo haben sich Befunde qualitativ
 zugespitzt.
 
-**Ihr Titel enthält das Wort „Delta“**, etwa „Delta zum Zwischenstand vom
-<Datum>“. Das ist keine Stilfrage: Eine Delta-Folie nennt zwangsläufig Zahlen des
-früheren Standes, und das Zähl-Gate erkennt an diesem Wort, dass es hier nicht
+**Ihr Titel enthält in der ersten Zeile das Wort „Delta“**, etwa „Delta zum
+Zwischenstand vom <Datum>“. Das ist keine Stilfrage: Eine Delta-Folie nennt
+zwangsläufig Zahlen des früheren Standes, und das Zähl-Gate erkennt an diesem Wort, dass es hier nicht
 gegen die aktuelle Arbeitsmappe prüfen darf. Dasselbe gilt für den
 Delta-Abschnitt der Prozessnotiz: Die Abschnittsüberschrift trägt das Wort. Ohne
 diese Kennzeichnung meldet das Gate jede alte Zahl als Fehler.

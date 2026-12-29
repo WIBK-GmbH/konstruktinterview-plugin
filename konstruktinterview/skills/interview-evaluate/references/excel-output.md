@@ -217,7 +217,7 @@ Spaltenbreiten A = 38,0 und B = 75,0, Arial 10.
 
 | Label | Inhalt |
 |---|---|
-| `Projekt:` | Projektbezeichnung |
+| `Projekt:` | pseudonymisierte Projektbezeichnung, etwa „Firma M.: Verlagerung der Fertigung“ |
 | `Gegenstand:` | Was wurde ausgewertet |
 | `Stand:` | Datum, Version, Bearbeitungsstand |
 | `Umfang:` | N Interviews und Anzahl Codiereinheiten |
@@ -353,8 +353,9 @@ wird mit `--teilbestand` zur Warnung, siehe dort.
 
 **Anonymisierung**
 
-23. Abgleich der Spalten `Äußerung` und `Ankerbeispiel` gegen die Klarnamensliste
-    des Pseudonymschlüssels: null Treffer
+23. Abgleich der ganzen Arbeitsmappe gegen die Klarnamensliste des
+    Pseudonymschlüssels: null Treffer in den Zellen aller Sheets, in
+    Zellkommentaren, Blattnamen und Dokumenteigenschaften
 
 **Warnungen, kein Abbruch**
 
@@ -450,6 +451,9 @@ Eingabeformat:
   ]
 }
 ```
+
+`n_personen` muss der Zahl der Einträge in `personen` entsprechen. Weichen beide
+ab, brechen `build_workbook.py` und `aggregate.py --input` mit Exit-Code 2 ab.
 
 `reihenfolge` ist die Position im Gesprächsverlauf und steuert die tertiäre
 Sortierung. `quellenart` ∈ {`transkript`, `mitschrift`, `protokoll`, `diktat`}

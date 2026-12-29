@@ -82,7 +82,8 @@ nicht als neue Wörter, sie sind erlaubte Redaktion.
 - [ ] Anführungszeichen nach Hausnorm: Zitate in `„…“`, Binnenzitate in `‚…‘`.
       Drei abweichende Formen werden zwar erkannt und geprüft, aber als
       Typografiebefund gemeldet: Guillemets, die **Mischform** (öffnendes `„`,
-      schließendes gerades Zeichen) und durchgängig gerade Anführungszeichen.
+      schließendes gerades Zeichen) und durchgängig gerade Anführungszeichen,
+      auch wenn mehrere Formen in einem Absatz stehen.
       Keine Form bleibt unsichtbar: Ein Zitat, das das Gate nicht sieht,
       passiert es stumm, und genau das wäre ein grün protokolliertes Gate ohne
       Prüfung.
@@ -139,7 +140,12 @@ legitim und werden als Warnung geführt, nicht als Fehler:
 | Ausnahme | Kennzeichen | typischer Ort |
 |---|---|---|
 | Gruppen-Bezugsgröße | der Nenner entspricht der Größe einer Perspektivgruppe der Registry, **und** der Gruppenname steht im Umfeld der Stelle, etwa in der Abschnittsüberschrift | nach Gruppen aufgeschlüsselte Tabellen der Prozessnotiz |
-| Zahlen des früheren Standes | das Wort „Delta“ im Folientitel oder in der Abschnittsüberschrift | Delta-Folie, Delta-Abschnitt der Prozessnotiz |
+| Zahlen des früheren Standes | das Wort „Delta“ in der ersten Zeile des Folientitels oder in der Abschnittsüberschrift | Delta-Folie, Delta-Abschnitt der Prozessnotiz |
+
+**„Delta“ im übrigen Text hebt die Prüfung nicht auf**, auch nicht in einem
+Zitat, im Kartentext oder in der zweiten Titelzeile mit dem Kategoriennamen. Das
+Skript liest den Titel aus dem Titelplatzhalter; ist er leer oder fehlt er, gilt
+die oberste Form mit Text als Titel.
 
 Die Delta-Ausnahme hängt **nicht** am Nenner. Eine Neucodierung nach Checkpoint
 C1 ordnet alle Einheiten neu zu und ändert damit die Bewertungszahlen, ohne dass
@@ -190,6 +196,13 @@ Er läuft über Arbeitsmappe, Ergebnisdokument, Prozessnotiz und jeden Anhang.
 **Denylist, blockierend.** Aus dem Pseudonymschlüssel und den Stichprobeninfos
 wird eine Liste realer Namen, Orte, Einheiten- und Projektbezeichnungen gebildet.
 Ein Grep über alle Artefakte muss **null Treffer** liefern.
+
+In der Arbeitsmappe umfasst der Abgleich **jede Zelle aller vier Sheets**, dazu
+Zellkommentare, Blattnamen und die Dokumenteigenschaften der Datei (Titel, Autor,
+zuletzt geändert von). Ein Klarname in der Projektzeile des Info-Sheets, in einer
+Kategorienbezeichnung oder in einer Codierregel geht mit der Mappe genauso an den
+Auftraggeber wie einer in der Spalte `Äußerung`. Vortragsnotizen des
+Ergebnisdokuments liest das Skript nicht; prüfe sie selbst.
 
 Die Denylist entsteht **in Schritt 1**, zusammen mit dem Pseudonymschlüssel, und
 wird beiden Skripten als `--denylist` übergeben. Ohne sie entfällt der
@@ -333,7 +346,7 @@ Das Skript kennt zwei Aufrufformen. Die Begriffe stehen so im Prüfprotokoll, in
 
 | Modus | Aufruf | Was läuft |
 |---|---|---|
-| **Modus A** | nur `--workbook` | die Arbeitsmappe gegen sich selbst: Sheetfolge, Wertebereiche, Dubletten, die aus dem Sheet `Aussagen` neu berechnete Auszählung gegen die geschriebene, Pflichtzeilen des Info-Sheets, Registry. Mit `--denylist` zusätzlich der Anonymisierungs-Lint auf `Aussagen`, mit `--key` die Registry-Gegenprüfung. |
+| **Modus A** | nur `--workbook` | die Arbeitsmappe gegen sich selbst: Sheetfolge, Wertebereiche, Dubletten, die aus dem Sheet `Aussagen` neu berechnete Auszählung gegen die geschriebene, Pflichtzeilen des Info-Sheets, Registry. Mit `--denylist` zusätzlich der Denylist-Abgleich über die ganze Mappe, mit `--key` die Registry-Gegenprüfung. |
 | **Modus B** | `--workbook` plus `--deck` oder `--report` | zusätzlich jede Zahl und jedes Zitat der Endartefakte gegen die Arbeitsmappe. Erst hier greifen Zitat-Gate, Kongruenz-Lint, der Dokumentteil des Zähl-Gates und der Dokumentteil des Konsistenz-Gates. |
 
 **Modus A ist eine Mappenprüfung, keine Vollprüfung.** Ohne Endartefakt haben
