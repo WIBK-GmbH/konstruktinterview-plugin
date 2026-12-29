@@ -129,7 +129,28 @@ weg, ist das `DRIFT`.
       **Wortlautqualität** hat. Beides ist nötig. Fehlt `--key`, steht die Regel
       unter „Nicht geprüft“; fehlt die Quellenart einer zitierten Person, meldet
       das Gate „Zitierfähigkeit nicht geprüft“ mit den betroffenen Kennungen.
-- [ ] Kein Zitat trägt Personenkennung, Interviewnummer oder Gruppenangabe.
+- [ ] Kein Zitat trägt Personenkennung, Interviewnummer oder Gruppenangabe, weder
+      in den Anführungszeichen noch daneben.
+
+**Angaben neben dem Zitat.** Das Gate prüft auch den Text um das Zitat: denselben
+Absatz, die übrigen Zellen der Tabellenzeile und den Spaltenkopf, die Zeile davor
+und dahinter, die Überschriften darüber und bei Präsentationen die ganze Folie
+samt Notizen und Alternativtexten. Personenkennung und Interviewnummer stehen an
+keiner Stelle des Ergebnisdokuments: Im Abschnitt und auf der Folie eines Zitats
+sind sie ein Fehler, sonst eine Warnung.
+
+| Text | Ergebnis |
+|---|---|
+| `„…“ (P01)`, `„…“ (Interview 3 von 6)`, `P01: „…“`, Überschrift „P01 – Arbeitsbedingungen“ über dem Zitat | Fehler: Personenangabe |
+| „P01 gehört zur Fertigung.“ in einem Abschnitt ohne Zitat | Warnung: Personenangabe |
+| `„…“ (Fertigung)`, `„…“ (3 von 6), Fertigung`, `Stimme aus der Fertigung: „…“`, Überschrift „Fertigung“ über dem Zitat | Fehler: Die Angabe nennt nur die Herkunft |
+| „Vor allem in der Fertigung fehlt Information. `„…“`“ | Warnung: Der Rahmentext darf die Gruppe nennen; prüfe, ob er ihr das Zitat zuordnet |
+| Überschrift „Fertigung – Arbeitsbedingungen“ über dem Zitat | Warnung: Prüfe, ob der Abschnitt nur diese Gruppe zitiert |
+| Textfeld „Fertigung“ oder Notiz „Das Zitat stammt aus der Fertigung“ auf der Folie mit dem Zitat | Warnung: Prüfe, ob die Angabe zum Zitat gehört |
+| „Grundlage sind die Interviews P01 bis P06.“ bei sechs Befragten | in Ordnung, der Bereich umfasst alle Befragten |
+
+Heißt eine Kategorie genau wie eine Perspektivgruppe, meldet das Gate statt des
+Fehlers eine Warnung.
 
 **Zitat-Registry.** Beim Bauen des Ergebnisdokuments wird je Zitat die Quellzeile
 notiert (`Aussagen!<Zeile>`), als Begleitdatei neben dem Dokument. Ohne sie
