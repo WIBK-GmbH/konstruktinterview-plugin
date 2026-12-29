@@ -200,6 +200,14 @@ RE_ANTEIL = re.compile(r"(\d+)\s+von\s+(?:(?:den|insgesamt|allen)\s+)*$")
 RE_GESAMTZAHL = re.compile(
     r"\b(?:von|aus|der|den|die|alle[nr]?|sämtliche[nr]?)\s+(?:insgesamt\s+)?$",
     re.IGNORECASE)
+# Wort, das eine Zahl auf jede genannte Kategorie einzeln bezieht
+RE_JE_KATEGORIE = re.compile(r"\b(?:je|jeweils|pro|jede[rns]?|sowohl)\b", re.IGNORECASE)
+# „9 Äußerungen auf 1.1“: Text zwischen der Zahl und der Kategorie dahinter
+RE_DIREKT_DAHINTER = re.compile(
+    r"\s*(?:auf|in|bei|unter|zu|für)\s+(?:(?:die|der|den)\s+)?"
+    r"(?:(?:Unter|Haupt|Ober)?kategorien?\s+)?", re.IGNORECASE)
+RE_AUFZAEHLUNG = re.compile(
+    r"\s*(?:,|und|sowie|oder|/|&)\s*(?:(?:Unter)?kategorie\s+)?", re.IGNORECASE)
 RE_HAUPTKATEGORIE = re.compile(
     r"\b(?:Haupt|Ober)?kategorie\s+(\d+)\b(?![.,]\d)", re.IGNORECASE)
 RE_KENNUNG_IM_TEXT = re.compile(r"\bP\d{2}\b")
@@ -968,13 +976,72 @@ def _gruppen_bezugsgroesse(stelle: Stelle, absatz: str, treffer, gruppen: dict,
 
 
 def _genannte_kategorien(text: str, bekannte) -> list[tuple[str, int, int]]:
-    """Unter- und Hauptkategorien im Text mit Anfang und Ende der Nummer."""
+    """Unter- und Hauptkategorien im Text mit Anfang und Ende der Nummer.
+
+    „1.1 bis 2.1“ nennt auch die Kategorien dazwischen.
+    """
     haupt = {k.split(".")[0] for k in bekannte}
     funde = [(t.group(0), *t.span()) for t in RE_KATNUMMER.finditer(text)
              if t.group(0) in bekannte]
     funde += [(t.group(1), *t.span(1)) for t in RE_HAUPTKATEGORIE.finditer(text)
               if t.group(1) in haupt]
-    return sorted(funde, key=lambda fund: fund[1])
+    funde.sort(key=lambda fund: fund[1])
+    folge = sorted(bekannte, key=K.kat_sortkey)
+    ergebnis = funde[:1]
+    for vorher, fund in zip(funde, funde[1:]):
+        if {vorher[0], fund[0]} <= set(folge) and re.fullmatch(
+                r"\s*(?:bis|–|-)\s*(?:Kategorie\s+)?", text[vorher[2]:fund[1]]):
+            ergebnis += [(k, *fund[1:]) for k in
+                         folge[folge.index(vorher[0]) + 1:folge.index(fund[0])]]
+        ergebnis.append(fund)
+    return ergebnis
+
+
+def _aufzaehlung(text: str, funde: list) -> list:
+    """Kategorien vom ersten Fund an, solange sie eine Aufzählung bilden.
+
+    „1.1, 1.2 und 2.1“ gehört zusammen, „1.1, am seltensten 1.2“ nicht.
+    """
+    ergebnis = funde[:1]
+    for vorher, fund in zip(funde, funde[1:]):
+        luecke = text[vorher[2]:fund[1]]
+        if re.search(r"[,;:]", luecke) and not RE_AUFZAEHLUNG.fullmatch(luecke):
+            break
+        ergebnis.append(fund)
+    return ergebnis
+
+
+def _kategorien_im_satz(satz: str, position: int, bekannte) -> tuple[list, str]:
+    """Kategorien der Äußerungszahl an ``position`` und der Text dazwischen.
+
+    Die Äußerungszahlen teilen den Satz in Abschnitte. Eine Kategorie mit
+    Präposition direkt hinter der Zahl geht vor („9 Äußerungen in 1.1“), dann
+    gilt der Abschnitt vor der Zahl, dann der dahinter. Eine Kategorie, die
+    schon zur vorigen Zahl gehört, zählt für die nächste nicht mehr.
+    """
+    zahlen = [t.span() for t in RE_EINHEITEN.finditer(satz)]
+    ergebnis: tuple[list, str] = ([], "")
+    frei = 0
+    for i, (anfang, ende) in enumerate(zahlen):
+        naechste = zahlen[i + 1][0] if i + 1 < len(zahlen) else len(satz)
+        davor, danach = satz[frei:anfang], satz[ende:naechste]
+        vorn = _genannte_kategorien(davor, bekannte)
+        hinten = _aufzaehlung(danach, _genannte_kategorien(danach, bekannte))
+        frei = ende
+        direkt = hinten and RE_DIREKT_DAHINTER.fullmatch(danach[:hinten[0][1]]) \
+            and not any(fund[0].startswith(f"{hinten[0][0]}.") for fund in vorn)
+        if hinten and (direkt or not vorn):
+            ergebnis = hinten, danach[:hinten[0][1]]
+            frei = ende + hinten[-1][2]
+        else:
+            ergebnis = vorn, davor[vorn[-1][2]:] if vorn else ""
+        if anfang == position:
+            break
+    funde, zwischen = ergebnis
+    genannt = list(dict.fromkeys(fund[0] for fund in funde))
+    # „In Kategorie 1 hat 1.1 9 Äußerungen“ meint nur die Unterkategorie.
+    return [k for k in genannt if not any(
+        a.startswith(f"{k}.") for a in genannt)], zwischen
 
 
 def _bezug_der_einheitenzahl(stelle: Stelle, absatz: str, treffer,
@@ -982,29 +1049,19 @@ def _bezug_der_einheitenzahl(stelle: Stelle, absatz: str, treffer,
     """Kategorien, die eine Äußerungszahl beschreibt.
 
     Rückgabe: Kategorien, Fundort (``satz``, ``zeile``, ``titel`` oder leer) und
-    bei ``satz`` der Text zwischen Kategorie und Zahl. Im Satz teilen die
-    Äußerungszahlen den Text in Abschnitte; beginnt er mit einer Kategorie,
-    gehört zu jeder Zahl der Abschnitt davor, sonst der danach. Ohne Kategorie
-    im Satz gilt die nächste Zeile darüber, die mit einer Nummer beginnt, sonst
-    der Titel.
+    bei ``satz`` der Text zwischen Kategorie und Zahl. Ohne Kategorie im Satz
+    gilt die nächste Zeile darüber, die mit einer Nummer beginnt, sonst der
+    Titel.
     """
     zeile, davor, danach = _satzkontext(absatz, treffer)
     anfang = absatz.rfind("\n", 0, treffer.start()) + 1
     vorn = RE_SATZENDE.split(absatz[anfang:treffer.start()])[-1]
     hinten = RE_SATZENDE.split(absatz[treffer.end():anfang + len(zeile)])[0]
-    vorn, hinten = f"{davor}\n{vorn}", f"{hinten}\n{danach}"
-    grenzen = [t.span() for t in RE_EINHEITEN.finditer(vorn)] or [(len(vorn), 0)]
-    if _genannte_kategorien(vorn[:grenzen[0][0]], bekannte):
-        abschnitt = vorn[grenzen[-1][1]:]
-        funde = _genannte_kategorien(abschnitt, bekannte)
-        zwischen = abschnitt[funde[-1][2]:] if funde else ""
-    else:
-        folgende = RE_EINHEITEN.search(hinten)
-        abschnitt = hinten[:folgende.start()] if folgende else hinten
-        funde = _genannte_kategorien(abschnitt, bekannte)
-        zwischen = abschnitt[:funde[0][1]] if funde else ""
-    if funde:
-        return list(dict.fromkeys(f[0] for f in funde)), "satz", zwischen
+    vorn = f"{davor}\n{vorn}"
+    kategorien, zwischen = _kategorien_im_satz(
+        f"{vorn}{treffer.group(0)}{hinten}\n{danach}", len(vorn), bekannte)
+    if kategorien:
+        return kategorien, "satz", zwischen
     for frueher in reversed(stelle.davor + absatz[:anfang].splitlines()):
         kopf = RE_KATZEILE.match(frueher)
         if kopf and kopf.group(1) in bekannte:
@@ -1034,10 +1091,18 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
                         if f"{nummer}.".startswith(f"{kategorie}."))
                     for kategorie in kategorien]
     namen = ", ".join(kategorien)
-    soll = {sum(je_kategorie)}
-    if len(set(je_kategorie)) == 1:
-        soll.add(je_kategorie[0])
     vorspann = absatz[:treffer.start()]
+    grenze = r"[,;\n]|\.(?!\d)"
+    teilsatz = re.split(grenze, vorspann)[-1] \
+        + re.split(grenze, absatz[treffer.end():])[0]
+    einzeln = len(kategorien) > 1 and bool(RE_JE_KATEGORIE.search(teilsatz))
+    if einzeln:
+        soll = set(je_kategorie) if len(set(je_kategorie)) == 1 else set()
+        soll_text = "je Kategorie " + ", ".join(map(str, je_kategorie)) + " Äußerungen"
+    else:
+        soll = {sum(je_kategorie)}
+        soll_text = "zusammen " * (len(kategorien) > 1) \
+            + f"{sum(je_kategorie)} Äußerungen"
     anteil = RE_ANTEIL.search(vorspann)
     if anteil and zahl == gesamt and fundort == "satz":
         zahl = int(anteil.group(1))
@@ -1045,20 +1110,21 @@ def _pruefe_einheitenzahl(stelle: Stelle, absatz: str, treffer,
     elif zahl == gesamt and zahl not in soll:
         if RE_GESAMTZAHL.search(vorspann):
             return None
-        teilsatz = re.split(r"[,;.\n]", vorspann)[-1] \
-            + re.split(r"[,;.\n]", absatz[treffer.end():])[0]
         getrennt = re.search(r"[,;]", zwischen) \
             and not zwischen.rstrip().endswith(":")
         if fundort != "satz" or getrennt:
             return None if "gesamt" in teilsatz.casefold() else befund(
                 "warnung",
                 f"{gefunden!r} ist die Gesamtzahl, steht aber bei Kategorie "
-                f"{namen} ({sum(je_kategorie)} Äußerungen).",
+                f"{namen} ({soll_text}).",
                 "Kennzeichne die Gesamtzahl, etwa mit „insgesamt“.")
     if zahl not in soll:
         return befund(
             "fehler", f"Die genannte Zahl {gefunden!r} passt nicht zu Kategorie "
-                      f"{namen} ({sum(je_kategorie)} Äußerungen).",
+                      f"{namen} ({soll_text}).",
+            "Gilt die Zahl für jede Kategorie einzeln, schreibe „je "
+            f"{gefunden}“." if zahl in je_kategorie and len(kategorien) > 1
+            and not einzeln else
             f"Im Sheet Aussagen stehen insgesamt {gesamt} Äußerungen.")
     if stelle.artefakt == "Deck":
         return befund(

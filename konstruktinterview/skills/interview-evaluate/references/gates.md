@@ -175,7 +175,8 @@ Zahl passt zu einer der Kategorien, die Zuordnung ist nicht geprüft.
 Unter- oder Hauptkategorie, vergleicht das Gate die Zahl mit den Äußerungen
 dieser Kategorie. Steht dort keine, gilt wie bei der Zählzeile die nächste Zeile
 darüber, die mit einer Nummer beginnt, danach der Titel. Ohne Kategorie gilt die
-Gesamtzahl.
+Gesamtzahl. Nennt der Satz mehrere Kategorien, gilt ihre Summe; mit „je“ oder
+„jeweils“ gilt die Zahl für jede Kategorie einzeln.
 
 | Beispiel (32 Äußerungen, davon neun in 1.1) | Ergebnis |
 |---|---|

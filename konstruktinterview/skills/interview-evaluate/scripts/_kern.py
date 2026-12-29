@@ -16,6 +16,7 @@ Standort).
 
 from __future__ import annotations
 
+import html
 import io
 import json
 import math
@@ -584,14 +585,28 @@ DOKUMENTEIGENSCHAFTEN = {
 TEXTATTRIBUTE = {
     "name": "Name", "displayName": "Name", "userId": "Benutzerkennung",
     "descr": "Alternativtext", "title": "Alternativtext",
+    "alt": "Alternativtext",
     "tooltip": "Linkhinweis", "display": "Linktext",
     "prompt": "Eingabehinweis", "promptTitle": "Eingabehinweis",
     "error": "Eingabehinweis", "errorTitle": "Eingabehinweis",
 }
+# Formatcodes in Kopf- und Fußzeilen von Excel, etwa &C, &B, &12 oder &"Arial,Fett"
+RE_KOPFZEILENCODE = re.compile(
+    r'&(?:"[^"]*"|K[0-9A-F]{6}|K\d\d[+-]\d{3}|\d+|[A-Z])', re.IGNORECASE)
+# Formatierung mitten im Wort trennt keinen Text, jedes andere Element schon.
+RE_FORMAT_TAG = re.compile(
+    r"</?(?:font|span|b|i|u|s|strong|em|sub|sup)\b[^>]*>", re.IGNORECASE)
+RE_ATTRIBUT = re.compile(r"""([\w:]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
 
 def _lokaler_name(element) -> str:
     return str(element.tag).rsplit("}", 1)[-1]
+
+
+def _text_ohne_tags(markup: str) -> str:
+    """Setzt Text zusammen, den Formatierungselemente zerteilen."""
+    return html.unescape(re.sub(
+        r"<[^>]*>", " ", RE_FORMAT_TAG.sub("", markup))).strip()
 
 
 def _xml_texte(element):
@@ -607,6 +622,15 @@ def _xml_texte(element):
         if "".join(teile).strip():
             yield name, "".join(teile)
             return
+    if name == "textbox":
+        # VML mischt Text und Formatierung wie HTML.
+        yield name, _text_ohne_tags(ElementTree.tostring(element, "unicode"))
+        return
+    if re.fullmatch(r"(?:odd|even|first)(?:Header|Footer)", name):
+        yield name, RE_KOPFZEILENCODE.sub(
+            lambda t: "\n" if t.group(0).upper() in ("&L", "&C", "&R") else "",
+            element.text or "").strip()
+        return
     if element.text and element.text.strip():
         yield name, element.text.strip()
     for kind in element:
@@ -637,8 +661,11 @@ def texte_des_pakets(quelle) -> list[tuple[str, str, str]]:
                 wurzel = ElementTree.fromstring(inhalt)
             except ElementTree.ParseError:
                 # VML ist nicht immer wohlgeformt.
-                ergebnis.append((teil, "", re.sub(
-                    r"<[^>]*>", " ", inhalt.decode("utf-8", "replace"))))
+                markup = inhalt.decode("utf-8", "replace")
+                ergebnis.append((teil, "", _text_ohne_tags(markup)))
+                ergebnis += [(teil, TEXTATTRIBUTE[a], html.unescape(w1 or w2))
+                             for a, w1, w2 in RE_ATTRIBUT.findall(markup)
+                             if a in TEXTATTRIBUTE and (w1 or w2).strip()]
                 continue
             if endung == ".rels":
                 herkunft = teil.replace("_rels/", "")[:-len(".rels")]
