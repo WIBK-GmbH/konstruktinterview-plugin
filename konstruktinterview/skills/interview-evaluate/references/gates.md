@@ -84,7 +84,8 @@ Ein kurzer Ausschnitt aus einer langen Äußerung braucht `…` an jeder Stelle,
 der Text fehlt, auch am Anfang und am Ende. Dann sucht das Gate den Ausschnitt
 wortgleich in den Codiereinheiten, unabhängig vom Ähnlichkeitswert. Ohne `…`
 entscheidet der Ähnlichkeitswert, und ein kurzer Ausschnitt endet als
-`NOT_FOUND`.
+`NOT_FOUND`. Steht `…` nur an einem Ende und fällt am anderen eine Verneinung
+weg, ist das `DRIFT`.
 
 **Zusätzliche harte Prüfungen:**
 

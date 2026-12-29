@@ -877,6 +877,7 @@ def _ist_kuerzung(zitat: str, eintrag) -> bool:
     zusammenhängend und in derselben Reihenfolge vorkommen. Steht ``…`` nur am
     Anfang oder Ende, gibt es ein einziges Teilstück. Solche Kürzungen leben nur
     im Ergebnisdokument; die Arbeitsmappe behält die vollständige Äußerung.
+    Ob ``…`` auch dort steht, wo eine Verneinung wegfällt, prüft ``_status``.
     """
     teile = re.split(r"…|\.\.\.", zitat)
     return len(teile) > 1 and _teile_in_folge(teile, eintrag)
@@ -886,8 +887,7 @@ def _ist_klammerredaktion(zitat: str, eintrag) -> bool:
     """Prüft, ob ein mit ``…`` gekürztes Zitat nur an Klammern abweicht.
 
     Eine eckige Klammer ergänzt oder ersetzt Wörter sichtbar. Das Zitat muss
-    trotzdem überwiegend aus Wortlaut bestehen, und eine Verneinung der
-    Ursprungszeile darf nicht hinter der Klammer verschwinden.
+    trotzdem überwiegend aus Wortlaut bestehen.
     """
     teile = re.split(r"(\[[^\]]*\])|…|\.\.\.", zitat)
     aussen, innen = teile[::2], [t for t in teile[1::2] if t]
@@ -895,9 +895,7 @@ def _ist_klammerredaktion(zitat: str, eintrag) -> bool:
         return False
     worte_aussen, worte_innen = (len(K.nur_wortkern(" ".join(liste)).split())
                                  for liste in (aussen, innen))
-    return (worte_aussen >= worte_innen
-            and _teile_in_folge(aussen, eintrag)
-            and not _geaenderte_wortfolge(zitat, eintrag))
+    return worte_aussen >= worte_innen and _teile_in_folge(aussen, eintrag)
 
 
 def _ursprung_der_kuerzung(zitat: str, marker: str | None, pool):
@@ -905,14 +903,15 @@ def _ursprung_der_kuerzung(zitat: str, marker: str | None, pool):
 
     Ein kurzer Ausschnitt ähnelt seiner langen Ursprungszeile nur wenig, der
     Ähnlichkeitswert kann deshalb auf eine fremde Zeile zeigen. Steht der
-    Ausschnitt in mehreren Zeilen, gehen markierte Zeilen vor, danach Zeilen mit
-    der Bewertung des Markers.
+    Ausschnitt in mehreren Zeilen, gehen Zeilen vor, denen keine Verneinung
+    fehlt, danach markierte Zeilen und Zeilen mit der Bewertung des Markers.
     """
     zeilen = [e for e in pool
               if _ist_kuerzung(zitat, e) or _ist_klammerredaktion(zitat, e)]
     kern = K.nur_wortkern(zitat)
     return max(zeilen, default=None,
-               key=lambda e: (e["stern"], e["bewertung"] == marker,
+               key=lambda e: (not _geaenderte_wortfolge(zitat, e),
+                              e["stern"], e["bewertung"] == marker,
                               K.aehnlichkeit(kern, e["kern"])))
 
 
@@ -1000,11 +999,14 @@ def _status(zitat: str, eintrag, wert: float) -> tuple[str, str]:
         return "VERIFIED", ""
     if zitat_kern in (eintrag["kern"], eintrag["kern_ohne_klammern"]):
         return "VERIFIED", ""
-    if _ist_kuerzung(zitat, eintrag):
-        return "SMOOTHING_OK", "kuerzung"
-    if (K.nur_wortkern(K.ohne_klammern(zitat)) == eintrag["kern_ohne_klammern"]
-            or _ist_klammerredaktion(zitat, eintrag)):
+    if K.nur_wortkern(K.ohne_klammern(zitat)) == eintrag["kern_ohne_klammern"]:
         return "SMOOTHING_OK", "redaktion"
+    kuerzung = _ist_kuerzung(zitat, eintrag)
+    if kuerzung or _ist_klammerredaktion(zitat, eintrag):
+        abweichung = _geaenderte_wortfolge(zitat, eintrag)
+        if abweichung:
+            return "DRIFT", abweichung
+        return "SMOOTHING_OK", "kuerzung" if kuerzung else "redaktion"
     if wert >= 0.75:
         if _neue_inhaltswoerter(zitat, eintrag):
             return "DRIFT", "substitution"
